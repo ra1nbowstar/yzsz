@@ -181,3 +181,14 @@ export const exchangeCouponsApi = (count) => {
 export const getExpiringCoupons = (days = 3) => {
   return request.get('/api/coupons/expiring', { days })
 }
+
+/**
+ * 会员自助把雨点转成 1 元券。
+ * 参数名是 count（张数），不是 amount。
+ * 注意：该接口的校验失败返回 400，不是 422。
+ */
+export const convertOwnRain = (params) => {
+  return postCommerceAttempt(request, 'rain-to-coupon', '/api/coupons/convert-own', {
+    count: Number(params.count)
+  }, params?.idempotencyKey)
+}

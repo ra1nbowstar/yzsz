@@ -55,7 +55,7 @@ const tabs = [
 const activeTab = ref('all')
 const ledgerList = ref([])
 const page = ref(1)
-const pageSize = 200
+const pageSize = 50
 const total = ref(0)
 const hasMore = ref(true)
 const loading = ref(false)
@@ -98,6 +98,7 @@ const toItem = (raw) => {
 	return {
 		entryId: raw.entry_id || raw.id || '',
 		assetType: raw.asset_type || '',
+		eventType: raw.event_type || '',
 		title: eventLabel(raw),
 		delta,
 		deltaText: isOwnershipTransfer ? '权属变更' : ((delta > 0 ? '+' : '') + formatQty(delta)),
@@ -131,12 +132,14 @@ const loadLedger = async (reset = false) => {
 		})
 		const data = (res && res.data) || res || {}
 		const items = data.items || data.rows || data.list || []
-		const mapped = items.map(toItem)
+		const mapped = items
+			.filter(r => r.event_type !== 'legacy_coupon_import')
+			.map(toItem)
 		ledgerList.value = reset ? mapped : [...ledgerList.value, ...mapped]
 		total.value = Number(data.total || 0)
 		hasMore.value = data.has_more !== undefined
 			? !!data.has_more
-			: (ledgerList.value.length < total.value)
+			: (items.length >= pageSize)
 		if (hasMore.value) page.value++
 	} catch (e) {
 		console.warn('[流水台账] 加载失败', e)

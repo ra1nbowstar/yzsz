@@ -26,7 +26,7 @@
 					<text class="egg-main-label">持有数量</text>
 				</view>
 				<view class="egg-main-item">
-					<text class="egg-main-value">{{ formatQty(eggData.currentUnitValue) }}</text>
+					<text class="egg-main-value">{{ eggData.currentUnitValue }}</text>
 					<text class="egg-main-label">实时咯哒值</text>
 				</view>
 				<view class="egg-main-item">
@@ -110,6 +110,14 @@ import { ref, computed } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import { getAssets, formatQty, hasToken } from '@/api/assets.js'
 import { getGodaCouponRecords, getRightsLedger } from '@/api/rights.js'
+
+/** 咯哒值：固定 8 位小数，不去尾零（后端暂返 4 位，后 4 位为补零） */
+const formatUnit = (v) => {
+	if (v === null || v === undefined) return '--'
+	const n = Number(v)
+	if (!Number.isFinite(n)) return '--'
+	return n.toFixed(8)
+}
 
 // null = 未取到（未登录/加载中/失败），展示为 --；0 才是真实零
 const rights = ref({
@@ -205,7 +213,7 @@ const loadRightsData = async () => {
 
 		if (assets.eggs) {
 			eggData.value.quantity = formatQty(assets.eggs.quantity)
-			eggData.value.currentUnitValue = formatQty(assets.eggs.currentUnitValue)
+			eggData.value.currentUnitValue = formatUnit(assets.eggs.currentUnitValue)
 			eggData.value.currentValue = formatQty(assets.eggs.currentValue)
 			eggData.value.growthRatio = assets.eggs.growthRatio
 			eggData.value.conversionThreshold = assets.eggs.conversionThreshold || 1
@@ -273,10 +281,12 @@ const formatDelta = (v) => {
 const loadRecentLedger = async () => {
 	if (!hasToken()) { recentLedger.value = []; return }
 	try {
-		const res = await getRightsLedger({ asset_type: 'all', page: 1, page_size: 5 })
+		const res = await getRightsLedger({ asset_type: 'all', page: 1, page_size: 8 })
 		const data = (res && res.data) || res || {}
 		const items = data.items || data.rows || data.list || []
-		recentLedger.value = items.map((raw) => ({
+		recentLedger.value = items
+			.filter(raw => raw.event_type !== 'legacy_coupon_import')
+			.map((raw) => ({
 			eventType: eventLabel(raw),
 			time: fmtTime(raw.occurred_at),
 			delta: Number(raw.quantity_delta || 0),
