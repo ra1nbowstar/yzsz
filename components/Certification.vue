@@ -1,5 +1,20 @@
 <template>
   <view class="cert-container">
+    <!-- step 0：选择商家类型 -->
+    <view v-if="step === 0" class="role-select-page">
+      <view class="role-card" @tap="chooseRole('natural_person')">
+        <text class="role-title">自然人</text>
+        <text class="role-desc">身份证 + 银行卡 + 微信钱包</text>
+        <text class="role-tip">不限星级，个人即可开通</text>
+      </view>
+
+      <view class="role-card" @tap="chooseRole('enterprise_merchant')">
+        <text class="role-title">企业商家</text>
+        <text class="role-desc">营业执照 + 法人身份证 + 对公账户</text>
+        <text class="role-tip">需门头照和货品展示图</text>
+      </view>
+    </view>
+
     <form v-if="step === 1" class="cert-form">
       <!-- 个人认证 -->
       <view v-if="!isEnterprise" class="form-section personal">
@@ -172,6 +187,42 @@
                 <view v-else class="upload-box add replace" @tap="uploadImg('legalBackList')">
                   <text class="upload-add-text">替换</text>
                 </view>
+              </view>
+            </view>
+          </view>
+        </view>
+        <view class="form-card">
+          <view class="section-label">店铺材料</view>
+          <!-- 门头照 -->
+          <view class="upload-card">
+            <text class="upload-title">门头照 <text class="required">*</text></text>
+            <text class="upload-hint">拍店铺门头，能看清店名</text>
+            <view class="upload-row">
+              <view class="upload-box has-img" v-if="form.storeEntrance">
+                <image class="upload-img" :src="form.storeEntrance" mode="aspectFit" @tap="previewImage([form.storeEntrance])" />
+                <view class="upload-remove" @tap.stop="form.storeEntrance = ''">
+                  <text class="iconfont icon-shanchu"></text>
+                </view>
+              </view>
+              <view class="upload-box" v-else @tap="pickImage('store_entrance')">
+                <text class="upload-plus">+</text>
+              </view>
+            </view>
+          </view>
+
+          <!-- 货品展示图 -->
+          <view class="upload-card">
+            <text class="upload-title">货品展示图 <text class="required">*</text></text>
+            <text class="upload-hint">店内货架或商品陈列，二选一即可</text>
+            <view class="upload-row">
+              <view class="upload-box has-img" v-if="form.goodsDisplay">
+                <image class="upload-img" :src="form.goodsDisplay" mode="aspectFit" @tap="previewImage([form.goodsDisplay])" />
+                <view class="upload-remove" @tap.stop="form.goodsDisplay = ''">
+                  <text class="iconfont icon-shanchu"></text>
+                </view>
+              </view>
+              <view class="upload-box" v-else @tap="pickImage('goods_display')">
+                <text class="upload-plus">+</text>
               </view>
             </view>
           </view>
@@ -374,11 +425,14 @@ const FIELD_TO_MEDIA_TYPE = {
   legalBackList: 'id_card_back',
   legalFront: 'id_card_front',
   legalBack: 'id_card_back',
-  agentAuth: 'authorization_letter'
+  agentAuth: 'authorization_letter',
+  storeEntrance: 'store_entrance',
+  goodsDisplay: 'goods_display'
 }
 
 const step = ref(0)
 const type = ref('personal')
+const onboardingRole = ref('')
 const status = ref('pending')
 const rejectReason = ref('')
 const facePassed = ref(false)
@@ -401,6 +455,8 @@ const form = reactive({
   license: '',
   legalFront: '',
   legalBack: '',
+  storeEntrance: '',
+  goodsDisplay: '',
   // lists for multi-image support
   idFrontList: [],
   idBackList: [],
@@ -565,12 +621,24 @@ onMounted(() => {
       // H5 / 其他平台可能挂载在 $page.options
       if (!chosen && cur && cur.$page && cur.$page.options && cur.$page.options.type) chosen = cur.$page.options.type
     }
+    const storedRole = uni.getStorageSync('cert_onboarding_role')
     const lastType = uni.getStorageSync('cert_last_type')
-    if (!chosen && lastType) chosen = lastType
+    if (!chosen && storedRole) {
+      onboardingRole.value = storedRole
+      chosen = storedRole === 'natural_person' ? 'personal' : 'enterprise'
+    }
+    if (!chosen && lastType) {
+      // 兼容旧数据：有上次类型但没有角色记录时反推角色
+      chosen = lastType
+      onboardingRole.value = lastType === 'enterprise' ? 'enterprise_merchant' : 'natural_person'
+    }
     if (chosen) {
       type.value = chosen
       // 直接进入表单步骤
       step.value = 1
+    } else {
+      // 首次进入：先选「自然人 / 企业商家」
+      step.value = 0
     }
     // 加载本地表单数据（以确定 type 为准）
     loadFormFromStorage(type.value)
@@ -647,7 +715,7 @@ async function uploadImg(field) {
       return
     }
     if (!currentApplyment.value) {
-      currentApplyment.value = await createDraft({ subject_type: isEnterprise.value ? 'SUBJECT_TYPE_ENTERPRISE' : 'SUBJECT_TYPE_INDIVIDUAL', subject_info: {}, contact_info: {}, bank_account_info: {} })
+      currentApplyment.value = await createDraft({ subject_type: isEnterprise.value ? 'SUBJECT_TYPE_ENTERPRISE' : 'SUBJECT_TYPE_INDIVIDUAL', subject_info: {}, contact_info: {}, bank_account_info: {}, onboarding_role: onboardingRole.value || undefined })
     }
     const applymentId = currentApplyment.value.id ?? currentApplyment.value.applyment_id
     const mediaType = FIELD_TO_MEDIA_TYPE[field] || field
@@ -660,9 +728,24 @@ async function uploadImg(field) {
   }
 }
 
+// 选择商家类型（step 0）
+function chooseRole(role) {
+  onboardingRole.value = role
+  type.value = role === 'natural_person' ? 'personal' : 'enterprise'
+  step.value = 1
+  uni.setStorageSync('cert_last_type', type.value)
+  uni.setStorageSync('cert_onboarding_role', role)
+  try { saveFormToStorage() } catch (e) {}
+}
+
+// 门头照 / 货品展示图上传（复用 uploadImg 的 media_type 映射）
+function pickImage(mediaType) {
+  const field = mediaType === 'store_entrance' ? 'storeEntrance' : 'goodsDisplay'
+  return uploadImg(field)
+}
+
 // 预览图片数组
-function previewImage(list, idx) {
-  try {
+function previewImage(list, idx) {  try {
     const urls = list.slice()
     uni.previewImage({ current: urls[idx], urls })
   } catch (e) {
@@ -751,6 +834,17 @@ async function submitCert() {
         submitting.value = false
         return
       }
+      // 企业必传：门头照 + 货品展示图（indoor_pic / goods_display 二选一）
+      if (!form.storeEntrance) {
+        uni.showToast({ title: '请上传门头照', icon: 'none' })
+        submitting.value = false
+        return
+      }
+      if (!form.goodsDisplay) {
+        uni.showToast({ title: '请上传货品展示图', icon: 'none' })
+        submitting.value = false
+        return
+      }
     }
 
     // build payload，identity_info 由上传后收集的 media_id 填充
@@ -795,11 +889,11 @@ async function submitCert() {
       ? { contact_name: contactName, contact_id_number: (form.agent_id || '').trim(), mobile_phone: (form.mobile_phone || '').trim(), contact_email: (form.contact_email || '').trim() }
       : { contact_name: contactName, contact_id_number: (form.id || '').trim(), mobile_phone: (form.mobile_phone || '').trim(), contact_email: (form.contact_email || '').trim() }
     if (!currentApplyment.value) {
-      currentApplyment.value = await createDraft({ subject_type: isEnterprise.value ? 'SUBJECT_TYPE_ENTERPRISE' : 'SUBJECT_TYPE_INDIVIDUAL', subject_info, contact_info: _contact, bank_account_info })
+      currentApplyment.value = await createDraft({ subject_type: isEnterprise.value ? 'SUBJECT_TYPE_ENTERPRISE' : 'SUBJECT_TYPE_INDIVIDUAL', subject_info, contact_info: _contact, bank_account_info, onboarding_role: onboardingRole.value || undefined })
     } else if (Number(currentApplyment.value.is_draft) === 1) {
-      await updateDraft(currentApplyment.value.id, { subject_type: isEnterprise.value ? 'SUBJECT_TYPE_ENTERPRISE' : 'SUBJECT_TYPE_INDIVIDUAL', subject_info, contact_info: _contact, bank_account_info })
+      await updateDraft(currentApplyment.value.id, { subject_type: isEnterprise.value ? 'SUBJECT_TYPE_ENTERPRISE' : 'SUBJECT_TYPE_INDIVIDUAL', subject_info, contact_info: _contact, bank_account_info, onboarding_role: onboardingRole.value || undefined })
     } else {
-      currentApplyment.value = await createDraft({ subject_type: isEnterprise.value ? 'SUBJECT_TYPE_ENTERPRISE' : 'SUBJECT_TYPE_INDIVIDUAL', subject_info, contact_info: _contact, bank_account_info })
+      currentApplyment.value = await createDraft({ subject_type: isEnterprise.value ? 'SUBJECT_TYPE_ENTERPRISE' : 'SUBJECT_TYPE_INDIVIDUAL', subject_info, contact_info: _contact, bank_account_info, onboarding_role: onboardingRole.value || undefined })
     }
 
     // 提交前上传所有材料到进件媒体库，并收集 identity_info 所需的 media_id
@@ -807,7 +901,7 @@ async function submitCert() {
     const mediaIdMap = { id_card_front: '', id_card_back: '' }
     if (applymentId) {
       const fields = ['idFrontList', 'idBackList', 'licenseList', 'legalFrontList', 'legalBackList']
-      const singleFields = ['idFront', 'idBack', 'license', 'legalFront', 'legalBack', 'agentAuth']
+      const singleFields = ['idFront', 'idBack', 'license', 'legalFront', 'legalBack', 'agentAuth', 'storeEntrance', 'goodsDisplay']
       const uploadOne = async (fp, mediaType) => {
         const path = typeof fp === 'string' ? fp : (fp?.path || fp?.url)
         if (!path) return null
@@ -904,6 +998,7 @@ async function submitCert() {
       contact_info,
       bank_account_info,
       business_info,
+      onboarding_role: onboardingRole.value || undefined,
       business_category_locked: false
     })
     currentApplyment.value = res
@@ -1464,5 +1559,73 @@ const statusMeta = statusMetaRef
   padding: 24rpx 32rpx;
   font-size: 28rpx;
   color: #3d6bff;
+}
+
+/* 角色选择 */
+.role-select-page {
+  padding: 40rpx 32rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 28rpx;
+}
+
+.role-card {
+  background: #fff;
+  border-radius: 20rpx;
+  padding: 40rpx 32rpx;
+  box-shadow: 0 4rpx 16rpx rgba(0, 0, 0, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 12rpx;
+}
+
+.role-title {
+  font-size: 34rpx;
+  font-weight: bold;
+  color: #333;
+}
+
+.role-desc {
+  font-size: 26rpx;
+  color: #666;
+}
+
+.role-tip {
+  font-size: 24rpx;
+  color: #999;
+}
+
+/* 店铺材料上传 */
+.upload-card {
+  margin-bottom: 24rpx;
+}
+
+.upload-title {
+  font-size: 28rpx;
+  color: #333;
+  display: block;
+}
+
+.upload-hint {
+  font-size: 22rpx;
+  color: #999;
+  display: block;
+  margin-top: 6rpx;
+}
+
+.upload-row {
+  display: flex;
+  gap: 20rpx;
+  margin-top: 16rpx;
+}
+
+.upload-card .upload-img {
+  width: 100%;
+  height: 100%;
+}
+
+.upload-plus {
+  font-size: 56rpx;
+  color: #bbb;
 }
 </style>

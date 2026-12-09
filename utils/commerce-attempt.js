@@ -5,7 +5,9 @@ const validationRejectRoutes = {
   'coupon-issue': '/api/coupons/issue',
   'coupon-batch': '/api/coupons/distribute-batch',
   'coupon-exchange': '/api/coupons/exchange',
-  'egg-exchange': '/api/v1/rights/egg-exchanges'
+  'egg-exchange': '/api/v1/rights/egg-exchanges',
+  'egg-to-goda': '/api/v1/rights/egg-to-goda-coupons',
+  'rain-to-coupon': '/api/coupons/convert-own'
 }
 const attemptStorageKey = (operation) => {
   const user = uni.getStorageSync('userInfo') || {}
@@ -44,8 +46,17 @@ export const postCommerceAttempt = async (request, operation, url, body, explici
   }).catch(error => {
     // These mutations reject validation before commit or roll back their transaction.
     const validationRejected = error?.statusCode === 422 && validationRejectRoutes[operation] === record.url.split('?')[0]
-    const staleQuote = operation === 'egg-exchange' && record.url === '/api/v1/rights/egg-exchanges' && error?.statusCode === 409 && error?.code === 'QUOTE_STALE'
-    if (validationRejected || staleQuote) {
+    // 409 在这两个接口上都是不可重放的状态冲突（咯哒值变了 / 底池并发冲突），
+    // 必须清键让用户带新状态重试，否则重放旧请求会永远失败。
+    const clearableConflict = (operation === 'egg-exchange' || operation === 'egg-to-goda')
+      && error?.statusCode === 409
+    // 雨点转券的校验失败是 400（FinanceException），不是 422
+    const rainRejected = operation === 'rain-to-coupon' && error?.statusCode === 400
+    // 400/401/403 都是「服务端明确拒绝、未落库」：业务校验失败（FinanceException）、
+    // 未登录/无权限。必须清键，否则一次失败就把该操作永久锁死。
+    // 注意排除网络错误（statusCode 0 / undefined）和 5xx——那些结果未知，要保留键等重试。
+    const clientRejected = [400, 401, 403].includes(Number(error?.statusCode))
+    if (validationRejected || clearableConflict || rainRejected || clientRejected) {
       uni.removeStorageSync(storageKey)
     }
     throw error

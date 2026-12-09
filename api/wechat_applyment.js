@@ -51,7 +51,8 @@ export async function createDraft({
   subject_info = {},
   contact_info = {},
   bank_account_info = {},
-  business_category_locked = false
+  business_category_locked = false,
+  onboarding_role = null
 } = {}) {
   const payload = {
     applyment_id: applyment_id || null,
@@ -61,6 +62,7 @@ export async function createDraft({
     bank_account_info: bank_account_info || {},
     business_category_locked: !!business_category_locked
   }
+  if (onboarding_role) payload.onboarding_role = onboarding_role
   // 与 submit 一致：显式 JSON.stringify，确保微信小程序中嵌套对象不丢失
   const res = await request.post('/wechat-applyment/draft', JSON.stringify(payload), {
     header: { 'Content-Type': 'application/json' }
@@ -124,7 +126,8 @@ export async function submitApplyment({
   contact_info = {},
   bank_account_info = {},
   business_info = null,
-  business_category_locked = false
+  business_category_locked = false,
+  onboarding_role = null
 } = {}) {
   const aid = id || applyment_id
   if (!aid) throw Object.assign(new Error('id required'), { status: 422 })
@@ -136,6 +139,7 @@ export async function submitApplyment({
     bank_account_info: bank_account_info || {},
     business_category_locked: !!business_category_locked
   }
+  if (onboarding_role) payload.onboarding_role = onboarding_role
   if (business_info && typeof business_info === 'object') payload.business_info = business_info
   // 微信小程序需传 JSON 字符串，否则嵌套对象可能丢失
   const res = await request.post('/wechat-applyment/submit', JSON.stringify(payload), {
