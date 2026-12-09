@@ -58,8 +58,11 @@
             <view v-if="product.isVip" class="vip-badge">
               <text class="badge-text">VIP</text>
             </view>
-            <view v-if="product.isHot" class="hot-badge">
+            <view v-if="product.isHot" class="hot-badge" :class="{ 'hot-badge--below': product.isWine }">
               <text class="badge-text">热销</text>
+            </view>
+            <view v-if="product.isWine" class="wine-badge">
+              <text class="badge-text">白酒</text>
             </view>
           </view>
           
@@ -426,6 +429,7 @@ const loadMore = async () => {
         sales: p.sales || 0,
         stock: stock,
         isVip: p.is_member_product || p.is_vip || p.isVip || false,
+        isWine: p.is_wine_product === 1 || p.is_wine_product === true || p.is_wine_product === '1',
         category: p.category || '',
         tags: (p.attributes || []).map(attr => attr.value).filter(Boolean) || p.tags || [],
         sku: skuCode
@@ -732,6 +736,7 @@ const loadProducts = async () => {
           sales: p.sales || 0, // 如果后续有销量映射，会被覆盖
         stock: stock,
           isVip: p.is_member_product || p.is_vip || p.isVip || false,
+          isWine: p.is_wine_product === 1 || p.is_wine_product === true || p.is_wine_product === '1',
           category: p.category || '',
         tags: (p.attributes || []).map(attr => attr.value).filter(Boolean) || p.tags || [],
         sku: skuCode
@@ -954,6 +959,27 @@ onShow(() => {
   border-radius: 12rpx;
   font-size: 20rpx;
   font-weight: bold;
+}
+
+/* 白酒商品同时标热销时，热销下移避免与白酒徽章重叠 */
+.hot-badge--below {
+  top: 64rpx;
+}
+
+.wine-badge {
+  position: absolute;
+  top: 12rpx;
+  right: 12rpx;
+  background: linear-gradient(135deg, #d4a24c 0%, #b8860b 100%);
+  padding: 4rpx 12rpx;
+  border-radius: 6rpx;
+  z-index: 2;
+}
+
+.wine-badge .badge-text {
+  font-size: 20rpx;
+  color: #fff;
+  font-weight: 500;
 }
 
 .product-info {

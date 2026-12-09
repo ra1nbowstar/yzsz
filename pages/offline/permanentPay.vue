@@ -5,11 +5,51 @@
         <text class="iconfont icon-hongbao section-icon"></text>
         <text>扫码付款</text>
       </view>
-      <view class="tip">扫码付款：请输入支付金额，确认后进入支付页。支持优惠券，不支持积分抵扣。</view>
+      <view v-if="!isWineMode" class="tip">扫码付款：请输入支付金额，确认后进入支付页。支持优惠券，不支持积分抵扣。</view>
+      <view v-else class="tip">该酒坛需先签署电子合同，再进入支付页完成付款。</view>
 
-      <view v-if="!merchantId" class="error-tip">
+      <view v-if="!merchantId && !isWineMode" class="error-tip">
         <text>无效的收款码，缺少商家信息。请重新扫描商户的永久收款码。</text>
       </view>
+
+      <!-- 白酒模式：固定金额 + 酒坛信息 -->
+      <view v-else-if="isWineMode" class="form-block">
+        <view v-if="jarInfo" class="wine-info-card">
+          <view class="wine-row">
+            <text class="wine-label">合同编码</text>
+            <text class="wine-value mono">{{ jarInfo.contract_no }}</text>
+          </view>
+          <view class="wine-row">
+            <text class="wine-label">规格</text>
+            <text class="wine-value">100 斤坛装白酒</text>
+          </view>
+          <view class="wine-row">
+            <text class="wine-label">卖家</text>
+            <text class="wine-value">{{ jarInfo.owner_name || '匿名' }}</text>
+          </view>
+          <view class="wine-row highlight">
+            <text class="wine-label">金额</text>
+            <text class="wine-amount">¥{{ amount }}</text>
+          </view>
+        </view>
+
+        <view class="contract-agree" @tap="agreedContract = !agreedContract">
+          <view class="agree-check" :class="{ checked: agreedContract }">
+            <text v-if="agreedContract" class="check-mark">✓</text>
+          </view>
+          <text class="agree-text">我已阅读并同意《禹泽坛装白酒电子购销合同》</text>
+        </view>
+
+        <button
+          class="btn-primary"
+          :disabled="submitting || signing || !jarInfo"
+          :class="{ disabled: submitting || signing || !jarInfo }"
+          @tap="goPay"
+        >
+          {{ signing ? '签署中...' : (submitting ? '创建订单中...' : '签署合同并支付') }}
+        </button>
+      </view>
+
       <view v-else class="form-block">
         <view class="form-item">
           <text class="form-label">支付金额（元）</text>
@@ -47,10 +87,16 @@
 import { ref, computed } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import { createOfflinePaymentOrder } from '../../utils/payment.js'
+import { getWineJarDetail, signWineContract } from '@/api/wine.js'
 const merchantId = ref(null)
 const amount = ref('')
 const productName = ref('')
 const submitting = ref(false)
+// 白酒模式
+const isWineMode = ref(false)
+const jarInfo = ref(null)
+const agreedContract = ref(false)
+const signing = ref(false)
 const postLoginRedirectKey = 'postLoginRedirect'
 
 const isAmountValid = computed(() => {
@@ -104,6 +150,15 @@ function parseIdFromUrlOrQuery(str) {
 
 onLoad((options) => {
   options = options || {}
+  // ===== 临时调试日志（排查专属码 scene 解析）=====
+  try {
+    console.log('[permanentPay] 原始 options:', JSON.stringify(options))
+    console.log('[permanentPay] options.scene:', options.scene)
+    console.log('[permanentPay] options.q:', options.q)
+    console.log('[permanentPay] options.query:', JSON.stringify(options.query || null))
+  } catch (e) {
+    console.warn('[permanentPay] 日志打印失败', e)
+  }
   const token = uni.getStorageSync('token')
   if (!token) {
     const id = options.id ?? options.merchant_id ?? options.mid ?? ''
@@ -135,6 +190,36 @@ onLoad((options) => {
     })
     return
   }
+
+  // 白酒专属码：scene/q 形如 c=<contract_no>
+  const sceneRaw = options.scene || (options.query && options.query.scene) || ''
+  const qRaw = options.q || (options.query && options.query.q) || ''
+  const pickContractNo = () => {
+    try {
+      console.log('[permanentPay] pickContractNo 输入:', {
+        sceneRaw,
+        qRaw,
+        sceneDecoded: safeDecode(sceneRaw),
+        qDecoded: safeDecode(qRaw)
+      })
+    } catch (e) {}
+    for (const s of [safeDecode(sceneRaw), safeDecode(qRaw)]) {
+      if (!s) continue
+      if (/^c=/.test(s)) return s.slice(2).trim()
+      const m = s.match(/[?&]c=([^&]+)/)
+      if (m) return decodeURIComponent(m[1]).trim()
+      const params = parseScene(s)
+      if (params.c) return String(params.c).trim()
+    }
+    return ''
+  }
+  const wineCno = pickContractNo()
+  if (wineCno) {
+    isWineMode.value = true
+    loadWineJarByContract(wineCno)
+    return
+  }
+
   // 扫码进入带 id 参数时作为商家 id；也兼容 merchant_id / mid / scene、以及启动参数为完整 URL
   let mid = options.id ?? options.merchant_id ?? options.mid
   if (mid == null || mid === '') {
@@ -163,7 +248,90 @@ onLoad((options) => {
   }
 })
 
+async function loadWineJarByContract(contractNo) {
+  uni.showLoading({ title: '加载中...' })
+  try {
+    const res = await getWineJarDetail(contractNo)
+    const j = res?.data || res
+    if (!j || !j.contract_no) {
+      throw new Error('酒坛不存在')
+    }
+    jarInfo.value = j
+    // 金额固定
+    amount.value = (Number(j.wine_price_fen || 0) / 100).toFixed(2)
+  } catch (e) {
+    uni.hideLoading()
+    uni.showModal({
+      title: '无法购买',
+      content: e?.message || '该酒坛不存在或已下架',
+      showCancel: false,
+      success: () => uni.navigateBack()
+    })
+    return
+  }
+  uni.hideLoading()
+
+  if (!jarInfo.value.can_buy) {
+    uni.showModal({
+      title: '该酒暂不可售',
+      content: jarInfo.value.buy_blocked_reason || '持有人尚未开通收款权限',
+      showCancel: false,
+      success: () => uni.navigateBack()
+    })
+  }
+}
+
+async function handleWinePay() {
+  if (!jarInfo.value) return
+  if (!agreedContract.value) {
+    uni.showToast({ title: '请先阅读并同意合同', icon: 'none' })
+    return
+  }
+  if (signing.value) return
+
+  signing.value = true
+  uni.showLoading({ title: '签署合同...' })
+  try {
+    // 1. 签名
+    const signRes = await signWineContract(jarInfo.value.contract_no)
+    const signData = signRes?.data || signRes
+    const signId = signData?.contract_sign_id
+    if (!signId) throw new Error('签署失败，未取得合同存证')
+
+    // 2. 建线下单（merchant_id 用当前持有人 owner_id）
+    uni.showLoading({ title: '创建订单...' })
+    const orderRes = await createOfflinePaymentOrder({
+      merchant_id: jarInfo.value.owner_id,
+      store_name: jarInfo.value.owner_name || '白酒卖家',
+      amount: Number(jarInfo.value.wine_price_fen || 300000) / 100,
+      product_name: '100 斤坛装白酒',
+      contract_no: jarInfo.value.contract_no,
+      contract_sign_id: signId
+    })
+    const orderNo = orderRes?.data?.order_no || orderRes?.order_no
+    if (!orderNo) throw new Error('创建订单失败')
+
+    // 3. 跳支付页
+    uni.hideLoading()
+    uni.redirectTo({
+      url: `/pages/offline/pay?orderNo=${encodeURIComponent(orderNo)}`
+    })
+  } catch (e) {
+    uni.hideLoading()
+    uni.showModal({
+      title: '操作失败',
+      content: e?.message || '请稍后重试',
+      showCancel: false
+    })
+  } finally {
+    signing.value = false
+  }
+}
+
 async function goPay() {
+  if (isWineMode.value) {
+    return handleWinePay()
+  }
   if (submitting.value || !isAmountValid.value || !merchantId.value) return
   const amountYuan = Number(amount.value)
   if (amountYuan <= 0) {
@@ -187,7 +355,7 @@ async function goPay() {
       return
     }
     uni.redirectTo({
-      url: `/pages/offline/pay?orderNo=${encodeURIComponent(orderNo)}&noPoints=1`
+      url: `/pages/offline/pay?orderNo=${encodeURIComponent(orderNo)}`
     })
   } catch (e) {
     console.error('[永久收款-去支付] 创建订单失败', e)
@@ -270,5 +438,73 @@ async function goPay() {
 }
 .btn-primary.disabled {
   opacity: 0.6;
+}
+
+/* 白酒模式 */
+.wine-info-card {
+  margin: 0 0 24rpx;
+  padding: 24rpx;
+  background: #fff8e6;
+  border-radius: 16rpx;
+}
+.wine-row {
+  display: flex;
+  justify-content: space-between;
+  padding: 12rpx 0;
+  border-bottom: 1rpx solid #f0e0c0;
+}
+.wine-row:last-child {
+  border-bottom: none;
+}
+.wine-row.highlight {
+  padding-top: 20rpx;
+}
+.wine-label {
+  font-size: 26rpx;
+  color: #8a6d1f;
+}
+.wine-value {
+  font-size: 26rpx;
+  color: #333;
+}
+.wine-value.mono {
+  font-family: monospace;
+}
+.wine-amount {
+  font-size: 36rpx;
+  font-weight: 500;
+  color: #d4a24c;
+}
+.contract-agree {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  margin: 0 0 24rpx;
+  padding: 24rpx;
+  background: #fff;
+  border-radius: 12rpx;
+}
+.agree-check {
+  width: 36rpx;
+  height: 36rpx;
+  border: 2rpx solid #ccc;
+  border-radius: 6rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.agree-check.checked {
+  background: #d4a24c;
+  border-color: #d4a24c;
+}
+.check-mark {
+  color: #fff;
+  font-size: 24rpx;
+}
+.agree-text {
+  font-size: 24rpx;
+  color: #666;
+  line-height: 1.5;
 }
 </style>

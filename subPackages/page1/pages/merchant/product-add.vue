@@ -133,6 +133,49 @@
       </view>
       
       <view class="form-content">
+        <!-- 白酒商品开关 -->
+        <view class="form-item">
+          <view class="switch-row">
+            <text class="form-label">白酒商品</text>
+            <switch :checked="productForm.isWineProduct" @change="onWineToggle" color="#d4a24c" />
+          </view>
+          <text class="form-hint">勾选后单价锁定 3000 元，需填写合同编码</text>
+        </view>
+
+        <!-- 白酒坛：合同编码（仅白酒显示） -->
+        <view class="form-item" v-if="productForm.isWineProduct">
+          <view class="jar-header">
+            <text class="form-label">合同编码 <text class="required-mark">*</text></text>
+            <text class="jar-count">共 {{ productForm.jarItems.length }} 坛</text>
+          </view>
+
+          <!-- 逐条列表 -->
+          <view class="jar-list">
+            <view
+              class="jar-row"
+              v-for="(item, idx) in productForm.jarItems"
+              :key="idx"
+            >
+              <text class="jar-index">{{ idx + 1 }}</text>
+              <input
+                class="jar-input"
+                v-model="item.contract_no"
+                placeholder="合同编码（4-64 位）"
+                @blur="validateJarItem(idx)"
+              />
+              <view class="jar-qr" @tap="uploadJarQrcode(idx)">
+                <text v-if="!item.pay_qrcode" class="jar-qr-add">+码</text>
+                <image v-else :src="item.pay_qrcode" class="jar-qr-img" mode="aspectFit" />
+              </view>
+              <text class="jar-del" @tap="removeJarItem(idx)">×</text>
+            </view>
+          </view>
+
+          <view class="jar-add-btn" @tap="addJarItem">+ 添加一坛</view>
+
+          <text class="form-hint">每坛对应唯一的纸质合同编码，逐坛填写</text>
+        </view>
+
         <view class="form-item">
           <text class="form-label">商品类型 *</text>
           <picker 
@@ -155,7 +198,8 @@
             v-model="productForm.price"
             class="form-input"
             type="digit"
-            placeholder="0.0000"
+            :disabled="productForm.isWineProduct"
+            :placeholder="productForm.isWineProduct ? '3000.00（白酒固定）' : '0.0000'"
             @input="onPriceInput"
             @blur="onPriceBlur"
           />
@@ -342,7 +386,8 @@
                   v-model="style.price"
                   class="field-input"
                   type="digit"
-                  placeholder="请输入价格"
+                  :disabled="productForm.isWineProduct"
+                  :placeholder="productForm.isWineProduct ? '3000.00（白酒固定）' : '请输入价格'"
                   @input="(e) => onStylePriceInput(e, styleIndex)"
                   @blur="(e) => onStylePriceBlur(e, styleIndex)"
                 />
@@ -432,6 +477,9 @@ const productForm = ref({
   isHomeRecommend: false, // 新增：首页推荐
   rewardRain: 0,           // 赠送雨点
   rewardPoints: 0,         // 赠送积分
+  isWineProduct: false,    // 白酒商品
+  contractNo: '',          // 白酒合同编码（兼容旧字段）
+  jarItems: [],            // 多坛：[{ contract_no, pay_qrcode, payee_user_id }]
   // 兼容旧字段
   isVip: false
 })
@@ -444,6 +492,80 @@ const hasSpecs = computed(() => {
   return productForm.value.specs && productForm.value.specs.length > 0 && 
     productForm.value.specs.some(spec => spec.name && spec.name.trim())
 })
+
+// 白酒多坛：逐坛填写、校验、上传收款码
+/** 添加一坛 */
+const addJarItem = () => {
+  if (productForm.value.jarItems.length >= 200) {
+    uni.showToast({ title: '最多 200 坛', icon: 'none' })
+    return
+  }
+  productForm.value.jarItems.push({
+    contract_no: '',
+    pay_qrcode: '',
+    payee_user_id: null
+  })
+}
+
+/** 删除一坛 */
+const removeJarItem = (idx) => {
+  productForm.value.jarItems.splice(idx, 1)
+}
+
+/** 单条校验 */
+const validateJarItem = (idx) => {
+  const item = productForm.value.jarItems[idx]
+  const code = String(item.contract_no || '').trim()
+  if (!code) return
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{3,63}$/.test(code)) {
+    uni.showToast({ title: `第 ${idx + 1} 行编码格式不对`, icon: 'none' })
+  }
+}
+
+/** 上传收款码（可选） */
+const uploadJarQrcode = (idx) => {
+  uni.chooseImage({
+    count: 1,
+    sizeType: ['compressed'],
+    success: (res) => {
+      const path = res.tempFilePaths[0]
+      uni.getFileSystemManager().readFile({
+        filePath: path,
+        encoding: 'base64',
+        success: (r) => {
+          const b64 = 'data:image/jpeg;base64,' + r.data
+          if (b64.length > 2000000) {
+            uni.showToast({ title: '图片太大，请压缩', icon: 'none' })
+            return
+          }
+          productForm.value.jarItems[idx].pay_qrcode = b64
+        },
+        fail: () => uni.showToast({ title: '读取失败', icon: 'none' })
+      })
+    }
+  })
+}
+
+const onWineToggle = (e) => {
+  const on = !!(e && e.detail && e.detail.value)
+  productForm.value.isWineProduct = on
+  if (on) {
+    productForm.value.price = 3000
+    productForm.value.originPrice = 3000
+    styles.value.forEach((style) => {
+      style.price = 3000
+      style.originalPrice = 3000
+    })
+    productForm.value.category = '白酒'
+    // 至少给一行
+    if (!productForm.value.jarItems.length) {
+      addJarItem()
+    }
+  } else {
+    productForm.value.contractNo = ''
+    productForm.value.jarItems = []
+  }
+}
 
 // 判断是否有规格（不再需要检查价格，因为所有SKU使用统一价格）
 const toggleCashOnly = () => {
@@ -490,8 +612,8 @@ watch(() => productForm.value.specs, (newSpecs, oldSpecs) => {
 
 // 分类选项
 const categoryOptions = [
-  '服装鞋帽', '数码电器', '美妆护肤', '母婴用品',
-  '家居生活', '运动户外', '图书文具', '食品饮料', '生鲜', '其他'
+  '服装鞋帽', '家居生活', '美妆护肤', '母婴用品',
+  '食品饮料', '白酒', '生鲜', '数码电器', '图书文具', '运动户外', '其他'
 ]
 
 // 商品类型选项
@@ -1324,6 +1446,26 @@ const publishProduct = async () => {
     uni.showToast({ title: '请选择商品分类', icon: 'none' })
     return
   }
+
+  // 白酒商品：至少一坛，编码不重复且格式合法
+  if (productForm.value.isWineProduct) {
+    const valid = productForm.value.jarItems.filter(i => i.contract_no && i.contract_no.trim())
+    if (!valid.length) {
+      uni.showToast({ title: '请至少填写一个合同编码', icon: 'none' })
+      return
+    }
+    const codes = valid.map(i => i.contract_no.trim())
+    if (new Set(codes).size !== codes.length) {
+      uni.showToast({ title: '合同编码有重复', icon: 'none' })
+      return
+    }
+    for (let i = 0; i < codes.length; i++) {
+      if (!/^[A-Za-z0-9][A-Za-z0-9_-]{3,63}$/.test(codes[i])) {
+        uni.showToast({ title: `第 ${i + 1} 行编码格式不对`, icon: 'none' })
+        return
+      }
+    }
+  }
   
   // 验证样式数据
   if (hasSpecs.value) {
@@ -1606,6 +1748,19 @@ const publishProduct = async () => {
 	  cash_only: productForm.value.cashOnly ? 1 : 0,   // 新增
 	  reward_rain: parseFloat(productForm.value.rewardRain) || 0,
 	  reward_points: parseFloat(productForm.value.rewardPoints) || 0,
+	  is_wine_product: !!productForm.value.isWineProduct,
+	  contract_no: productForm.value.isWineProduct
+	    ? (productForm.value.jarItems[0]?.contract_no || null)
+	    : null,
+	  jar_items: productForm.value.isWineProduct
+	    ? productForm.value.jarItems
+	        .filter(i => i.contract_no && i.contract_no.trim())
+	        .map(i => ({
+	          contract_no: i.contract_no.trim(),
+	          pay_qrcode: i.pay_qrcode || null,
+	          payee_user_id: i.payee_user_id || null
+	        }))
+	    : null,
       skus: productData.skus.map((sku, index) => {
         // SKU 中包含 original_price 字段
         // 确保 sku_code 不为空，如果为空则生成一个
@@ -2510,7 +2665,19 @@ const initFormForEdit = async (id) => {
 	  isHomeRecommend: !!productData.is_home_recommend, // 新增：首页推荐
 	  rewardRain: productData.reward_rain || 0,
 	  rewardPoints: productData.reward_points || 0,
-      buyRule: productData.buy_rule || ''
+      buyRule: productData.buy_rule || '',
+      // 白酒商品回填
+      isWineProduct: !!(productData.is_wine_product === 1 || productData.is_wine_product === true || productData.is_wine_product === '1'),
+      contractNo: productData.contract_no || '',
+      jarItems: Array.isArray(productData.jar_items) && productData.jar_items.length
+        ? productData.jar_items.map(it => ({
+            contract_no: it.contract_no || '',
+            pay_qrcode: it.pay_qrcode || '',
+            payee_user_id: it.payee_user_id || null
+          }))
+        : (productData.contract_no
+            ? [{ contract_no: productData.contract_no, pay_qrcode: '', payee_user_id: null }]
+            : [])
     }
     
     console.log('[编辑商品] 转换后的表单数据:', formData)
@@ -2628,6 +2795,88 @@ onMounted(() => {
   color: #999;
   margin-top: 8rpx;
   display: block;
+}
+
+.switch-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+/* 白酒多坛 */
+.jar-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 16rpx;
+}
+
+.jar-count {
+  font-size: 24rpx;
+  color: #d4a24c;
+}
+
+.jar-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12rpx;
+}
+
+.jar-row {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  padding: 12rpx;
+  background: #fafafa;
+  border-radius: 8rpx;
+}
+
+.jar-index {
+  width: 40rpx;
+  font-size: 24rpx;
+  color: #999;
+}
+
+.jar-input {
+  flex: 1;
+  font-size: 26rpx;
+}
+
+.jar-qr {
+  width: 60rpx;
+  height: 60rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #eee;
+  border-radius: 6rpx;
+}
+
+.jar-qr-add {
+  font-size: 20rpx;
+  color: #999;
+}
+
+.jar-qr-img {
+  width: 56rpx;
+  height: 56rpx;
+}
+
+.jar-del {
+  width: 48rpx;
+  text-align: center;
+  font-size: 32rpx;
+  color: #e74c3c;
+}
+
+.jar-add-btn {
+  margin-top: 16rpx;
+  padding: 20rpx;
+  text-align: center;
+  border: 2rpx dashed #d4a24c;
+  border-radius: 8rpx;
+  color: #d4a24c;
+  font-size: 26rpx;
 }
 
 .form-input {

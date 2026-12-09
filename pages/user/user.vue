@@ -56,6 +56,11 @@
 				<text class="asset-value">{{ couponCount }}</text>
 				<text class="asset-label">优惠券</text>
 			</view>
+			<view class="asset-divider"></view>
+			<view class="asset-item">
+				<text class="asset-value">{{ merchantBalanceText }}</text>
+				<text class="asset-label">商家余额</text>
+			</view>
 		</view>
 
 		<!-- 功能入口区 -->
@@ -111,6 +116,26 @@
 				<view class="menu-left">
 					<text class="iconfont icon-wodejiangli menu-icon menu-icon-red"></text>
 					<text class="menu-text">权益中心</text>
+				</view>
+				<view class="menu-right">
+					<text class="menu-arrow">›</text>
+				</view>
+			</view>
+			<!-- 余额提现入口：商家或有余额时可见 -->
+			<view v-if="showWithdrawEntry" class="menu-item" @tap="openWithdraw">
+				<view class="menu-left">
+					<text class="iconfont icon-tixian menu-icon"></text>
+					<text class="menu-text">余额提现</text>
+				</view>
+				<view class="menu-right">
+					<text class="menu-arrow">›</text>
+				</view>
+			</view>
+			<!-- 藏酒排队入口：仅登录后可见 -->
+			<view v-if="isLoggedIn" class="menu-item" @tap="goToPage('/subPackages/page2/pages/wine/queue')">
+				<view class="menu-left">
+					<text class="iconfont icon-shanghuliushui menu-icon"></text>
+					<text class="menu-text">藏酒排队</text>
 				</view>
 				<view class="menu-right">
 					<text class="menu-arrow">›</text>
@@ -213,6 +238,7 @@ import { logout, updateUserName, updateUserAvatar, updateUserMobile, updateUserP
 import { getUserInfo as getUserInfoApi, getMobileByUserId, upgradeUser, setLevel, bindReferrer, getReferDirect, getReferTeam, refreshUserInfo } from '@/api/user.js'
 import { switchToMerchantMode as switchMode, switchToShopMode as switchShopMode } from '@/utils/tabbar.js'
 import { getAssets, formatQty } from '@/api/assets.js'
+import { getFinanceBalance } from '@/api/finance.js'
 import { getMerchantData } from '@/utils/merchant.js'
 import { bindReferrerIfNeeded } from '@/utils/referral.js'
 import { getPointsLog, getPointsBalance } from '@/api/points.js'
@@ -282,6 +308,23 @@ const pointsLogCount = ref(0)
 // 优惠券数量
 const couponCount = ref(0)
 
+// 商家余额（纯展示，点击不响应）
+const merchantBalance = ref(0)
+const merchantBalanceText = computed(() => {
+	if (merchantBalance.value === null) return '--'
+	const v = Number(merchantBalance.value)
+	if (!Number.isFinite(v)) return '0'
+	// 去掉末尾多余的 0：12.00 → 12，12.50 → 12.5，12.34 → 12.34
+	return String(Number(v.toFixed(2)))
+})
+
+// 余额提现入口：商家身份（1/2）或有余额时可见
+const showWithdrawEntry = computed(() => {
+	if (!isLoggedIn.value) return false
+	const flag = Number(userInfo.value.is_merchant || userInfo.value.isMerchant || 0)
+	return flag > 0 || Number(merchantBalance.value) > 0
+})
+
 // 咯哒蛋 / 咯哒券数量（展示用）
 const kadaEggCount = ref(0)
 const kadaCouponCount = ref(0)
@@ -293,6 +336,15 @@ const kadaCouponCount = ref(0)
  */
 const loadAssetsFromAdapter = async () => {
 	if (!uni.getStorageSync('token')) return
+	// 商家余额独立拉取（失败只影响本项，显示 --）
+	const financeTask = getFinanceBalance()
+		.then((res) => {
+			merchantBalance.value = Number((res && res.data && res.data.merchant_balance) ?? 0)
+		})
+		.catch((e) => {
+			console.warn('[用户页面] 商家余额加载失败', e)
+			merchantBalance.value = null
+		})
 	try {
 		const assets = await getAssets({ need: ['points', 'coupons', 'rights'] })
 		if (assets.points !== null) {
@@ -303,6 +355,8 @@ const loadAssetsFromAdapter = async () => {
 		if (assets.kadaCoupon !== null) kadaCouponCount.value = formatQty(assets.kadaCoupon)
 	} catch (error) {
 		console.error('加载资产失败', error)
+	} finally {
+		await financeTask
 	}
 }
 
@@ -407,8 +461,7 @@ function chooseCertType(type) {
 
 
 function openWithdraw() {
-	console.log('api代码为调用，跳转到 提现 页面，前端运行正常')
-	uni.navigateTo({ url: '/subPackages/page2/pages/merchant/withdraw' })
+	uni.navigateTo({ url: '/subPackages/page2/pages/withdraw/withdraw' })
 }
 
 /**

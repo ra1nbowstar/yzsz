@@ -1,6 +1,6 @@
 <template>
 	<view class="detail-page-wrapper">
-	<scroll-view class="detail-page" scroll-y enable-back-to-top>
+	<scroll-view class="detail-page" scroll-y enable-back-to-top :scroll-into-view="scrollIntoId">
 		<!-- 商品轮播图 -->
 		<swiper class="product-swiper" :indicator-dots="product.images && product.images.length > 1" :autoplay="product.images && product.images.length > 1" :interval="3000">
 			<swiper-item v-for="(img, index) in product.images" :key="index">
@@ -48,6 +48,11 @@
 						<text class="badge-text">新品</text>
 					</view>
 				</view>
+			</view>
+
+			<!-- 白酒提示 -->
+			<view v-if="product.is_wine_product" class="wine-notice">
+				<text class="wine-notice-text">本商品为 3000 元坛装白酒，需签署电子合同后支付</text>
 			</view>
 
 			<!-- 商品标签 -->
@@ -291,6 +296,40 @@
 		</view>
 	</view>
 
+	<!-- 白酒在售酒坛 -->
+	<view v-if="product.is_wine_product" id="wine-jars-anchor" class="wine-jars-section">
+		<view class="section-header">
+			<text class="section-title">本商品在售 {{ wineJarsTotal }} 坛</text>
+			<text class="section-hint">扫码购买指定的那一坛</text>
+		</view>
+
+		<view v-if="wineJarsLoading" class="jars-loading">
+			<text>加载中...</text>
+		</view>
+
+		<view v-else-if="!wineJars.length" class="jars-empty">
+			<text>暂无在售酒坛</text>
+		</view>
+
+		<view v-else class="jar-grid">
+			<view
+				class="jar-card"
+				v-for="jar in wineJars"
+				:key="jar.jar_id"
+				:class="{ disabled: !jar.can_buy }"
+				@tap="showJarQrcode(jar)"
+			>
+				<text class="jar-no">{{ jar.contract_no }}</text>
+				<text class="jar-price">¥{{ (jar.wine_price_fen / 100).toFixed(2) }}</text>
+				<text class="jar-owner">{{ jar.owner_name || '匿名' }}</text>
+				<text class="jar-action" v-if="jar.can_buy">点击看码</text>
+				<text class="jar-action disabled" v-else>
+					{{ jar.buy_blocked_reason || '暂不可售' }}
+				</text>
+			</view>
+		</view>
+	</view>
+
 	</scroll-view>
 
 	<!-- 底部操作栏：独立于 scroll-view 外，避免 iOS 上 fixed 失效，并适配 iPhone 安全区 -->
@@ -309,12 +348,17 @@
 			</view>
 		</view>
 		<view class="purchase-actions">
-			<button class="action-btn add-cart" :disabled="isAddingToCart" @tap="addToCart">
-				{{ isAddingToCart ? '处理中...' : '加入购物车' }}
-			</button>
-			<button class="action-btn buy-now" @tap="buyNow">
-				立即购买
-			</button>
+			<template v-if="!product.is_wine_product">
+				<button class="action-btn add-cart" :disabled="isAddingToCart" @tap="addToCart">
+					{{ isAddingToCart ? '处理中...' : '加入购物车' }}
+				</button>
+				<button class="action-btn buy-now" @tap="buyNow">
+					立即购买
+				</button>
+			</template>
+			<view v-else class="action-btn wine-guide" @tap="scrollToJars">
+				请在上方选择酒坛扫码购买
+			</view>
 		</view>
 	</view>
 	</view>
@@ -325,6 +369,7 @@ import { ref, computed, onMounted } from 'vue'
 import { onLoad, onShow, onShareAppMessage, onShareTimeline } from '@dcloudio/uni-app'
 // 商品收藏已改为本地保存，不再使用接口
 import { getProductDetail, getProductBannerImages, getProductSales, getProductRules } from '@/api/product.js'
+import { getWineJarsByProduct } from '@/api/wine.js'
 import { addToCart as addToCartApi, getCartList, updateCartItem } from '../../api/cart.js'
 // 商品评价接口暂时移除
 // // 商品评价接口暂时移除
@@ -530,6 +575,52 @@ const toFullImageUrl = (url) => {
 	const path = u.startsWith('/') ? u : `/${u}`
 	const base = config.baseURL || ''
 	return base ? `${base.replace(/\/$/, '')}${path}` : u
+}
+
+// 白酒在售酒坛
+const wineJars = ref([])
+const wineJarsLoading = ref(false)
+const wineJarsTotal = ref(0)
+const scrollIntoId = ref('')
+
+/** 底部引导：滚动到在售酒坛列表 */
+const scrollToJars = () => {
+	scrollIntoId.value = ''
+	setTimeout(() => { scrollIntoId.value = 'wine-jars-anchor' }, 30)
+}
+
+const loadWineJars = async (productId) => {
+	wineJarsLoading.value = true
+	try {
+		const res = await getWineJarsByProduct(productId)
+		const d = res?.data || res || {}
+		wineJars.value = d.items || []
+		wineJarsTotal.value = d.pagination?.total || wineJars.value.length
+	} catch (e) {
+		console.warn('[白酒] 加载在售酒坛失败', e)
+		wineJars.value = []
+	} finally {
+		wineJarsLoading.value = false
+	}
+}
+
+const showJarQrcode = (jar) => {
+	if (!jar.can_buy) {
+		uni.showModal({
+			title: '该酒暂不可售',
+			content: jar.buy_blocked_reason || '持有人尚未开通收款权限',
+			showCancel: false
+		})
+		return
+	}
+	if (!jar.qrcode) {
+		uni.showToast({ title: '暂无收款码，请稍后再试', icon: 'none' })
+		return
+	}
+	uni.previewImage({
+		urls: [jar.qrcode],
+		current: jar.qrcode
+	})
 }
 
 /**
@@ -1133,6 +1224,16 @@ const addToCart = async () => {
 const buyNow = async () => {
 	// 1. 基础验证：未登录时弹窗让用户自主选择是否登录
 	if (!requireLogin('购买')) return
+
+	// 白酒商品必须扫码购买
+	if (product.value.is_wine_product) {
+		uni.showToast({
+			title: '请在上方选择要购买的酒坛并扫码',
+			icon: 'none',
+			duration: 2500
+		})
+		return
+	}
 	
 	// 检查库存
 	if (!product.value.stock || product.value.stock <= 0) {
@@ -1716,7 +1817,17 @@ const loadProductDetail = async (id) => {
 				freight: parseFloat(productData.freight || 0),
 				maxPointsDeduction: parseFloat(productData.max_points_discount || 0), // 积分抵扣上限（从接口获取）
 				cash_only: productData.cash_only, // 新增：仅限现金支付标识
-				user_id: productData.user_id || null // 保存商品所属用户的ID
+				user_id: productData.user_id || null, // 保存商品所属用户的ID
+				merchant_id: productData.merchant_id || null,
+				merchant_qrcode: productData.merchant_qrcode || null,
+				merchant_pay_url: productData.merchant_pay_url || '',
+				contract_no: productData.contract_no || '',
+				is_wine_product: !!productData.is_wine_product
+			}
+			
+			// 白酒商品加载在售酒坛
+			if (product.value.is_wine_product && product.value.id) {
+				loadWineJars(product.value.id)
 			}
 			
 			// 调试：检查积分抵扣上限是否正确获取
@@ -2111,6 +2222,20 @@ onMounted(() => {
 	color: #333;
 	line-height: 1.4;
 	margin-right: 20rpx;
+}
+
+.wine-notice {
+	margin: 20rpx;
+	padding: 20rpx 24rpx;
+	background: #fff8e6;
+	border-left: 6rpx solid #d4a24c;
+	border-radius: 8rpx;
+}
+
+.wine-notice-text {
+	font-size: 24rpx;
+	color: #8a6d1f;
+	line-height: 1.5;
 }
 
 .badges {
@@ -2861,5 +2986,106 @@ onMounted(() => {
 .stock-text {
 	font-size: 24rpx;
 	color: #999;
+}
+
+/* 白酒在售酒坛 */
+.wine-jars-section {
+	margin: 24rpx 24rpx 0;
+	padding: 24rpx;
+	background: #fff;
+	border-radius: 16rpx;
+}
+
+.wine-jars-section .section-header {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	margin-bottom: 20rpx;
+}
+
+.wine-jars-section .section-title {
+	font-size: 30rpx;
+	font-weight: 500;
+	color: #333;
+}
+
+.wine-jars-section .section-hint {
+	font-size: 22rpx;
+	color: #999;
+}
+
+.jars-loading,
+.jars-empty {
+	padding: 48rpx 0;
+	text-align: center;
+	font-size: 26rpx;
+	color: #bbb;
+}
+
+.jar-grid {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 16rpx;
+}
+
+.jar-card {
+	width: calc(33.33% - 11rpx);
+	padding: 20rpx 12rpx;
+	background: #fff8e6;
+	border: 2rpx solid #f0d9a8;
+	border-radius: 12rpx;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 8rpx;
+	box-sizing: border-box;
+}
+
+.jar-card.disabled {
+	background: #f5f5f5;
+	border-color: #e5e5e5;
+	opacity: 0.7;
+}
+
+.jar-no {
+	font-size: 22rpx;
+	color: #8a6d1f;
+	font-family: monospace;
+	text-align: center;
+	word-break: break-all;
+}
+
+.jar-price {
+	font-size: 26rpx;
+	font-weight: 500;
+	color: #d4a24c;
+}
+
+.jar-owner {
+	font-size: 20rpx;
+	color: #999;
+}
+
+.jar-action {
+	font-size: 20rpx;
+	color: #d4a24c;
+	margin-top: 4rpx;
+}
+
+.jar-action.disabled {
+	color: #999;
+}
+
+.wine-guide {
+	flex: 1;
+	background: linear-gradient(135deg, #d4a24c 0%, #b8860b 100%);
+	color: #fff;
+	font-size: 28rpx;
+	font-weight: 500;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	border-radius: 40rpx;
+	height: 88rpx;
 }
 </style>

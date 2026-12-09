@@ -67,10 +67,13 @@
 						@tap="goToDetail(item.id)"
 					>
 <image :src="item.image" mode="aspectFit" class="product-image" @error="handleImageError" />
+					<view v-if="item.isWine" class="wine-badge">
+						<text class="badge-text">白酒</text>
+					</view>
 					<view class="product-info">
 						<text class="product-name">{{ item.name }}</text>
 						<view class="product-tags">
-								<text class="tag vip-tag">会员专享</text>
+							<text class="tag vip-tag">会员专享</text>
 								<text class="tag level-tag" v-if="item.levelUp">升级权益</text>
 							</view>
 							<view class="product-price">
@@ -97,6 +100,9 @@
 					@tap="goToDetail(item.id)"
 				>
 					<image :src="item.image" mode="aspectFit" class="product-image" @error="handleImageError" />
+					<view v-if="item.isWine" class="wine-badge">
+						<text class="badge-text">白酒</text>
+					</view>
 					<view class="product-info">
 						<text class="product-name">{{ item.name }}</text>
 						<view class="product-price">
@@ -299,6 +305,7 @@ const formatProduct = (product) => {
 		levelUp: product.level_up || false,
 		sku: skuCode,
 		isVip: isMemberProduct,
+		isWine: product.is_wine_product === 1 || product.is_wine_product === true || product.is_wine_product === '1',
 		maxPointsDeduction: maxPointsDeduction // 积分抵扣上限（仅普通商品）
 	}
 }
@@ -1164,6 +1171,7 @@ onShow(() => {
 /* 商品卡片 */
 .product-card {
 	display: inline-block;
+	position: relative;
 	background: #fff;
 	border-radius: 16rpx;
 	overflow: hidden;
@@ -1183,6 +1191,22 @@ onShow(() => {
 .product-image {
 	width: 100%;
 	height: 280rpx;
+}
+
+.wine-badge {
+	position: absolute;
+	top: 12rpx;
+	right: 12rpx;
+	background: linear-gradient(135deg, #d4a24c 0%, #b8860b 100%);
+	padding: 4rpx 12rpx;
+	border-radius: 6rpx;
+	z-index: 2;
+}
+
+.wine-badge .badge-text {
+	font-size: 20rpx;
+	color: #fff;
+	font-weight: 500;
 }
 
 .product-info {

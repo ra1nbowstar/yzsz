@@ -87,7 +87,41 @@
           </view>
         </view>
 
-        <view class="points-section">线下积分抵扣暂不可用，需先配置服务端权威抵扣规则。</view>
+        <!-- 积分抵扣 -->
+        <view class="points-section" v-if="!disablePoints">
+          <view class="section-header">
+            <text class="section-title">积分抵扣</text>
+            <text class="available-points">可用 {{ formatCount(memberPoints) }} 分</text>
+          </view>
+          <view class="coupon-slider-row">
+            <text class="slider-label">使用积分：{{ formatCount(pointsToUse) }}</text>
+            <input
+              class="points-input"
+              type="digit"
+              :value="pointsInput"
+              placeholder="1 积分 = 1 元"
+              @input="onPointsInput"
+            />
+          </view>
+        </view>
+
+        <!-- 咯哒券抵扣 -->
+        <view class="points-section" v-if="godaCouponAllowed && godaBalance > 0">
+          <view class="section-header">
+            <text class="section-title">咯哒券</text>
+            <text class="available-points">可用 {{ formatCount(godaBalance) }} 张</text>
+          </view>
+          <view class="coupon-slider-row">
+            <text class="slider-label">使用张数：{{ formatCount(godaToUse) }}</text>
+            <input
+              class="points-input"
+              type="digit"
+              :value="godaInput"
+              placeholder="1 张 = 1 元"
+              @input="onGodaInput"
+            />
+          </view>
+        </view>
 
         <!-- 支付方式（与积分确认订单的配送方式样式一致） -->
         <view class="delivery-way-section">
@@ -99,7 +133,10 @@
               v-for="method in paymentMethods"
               :key="method.id"
               class="delivery-way-option"
-              :class="{ active: selectedMethod === method.id }"
+              :class="{ 
+                active: selectedMethod === method.id,
+                disabled: method.id === 3 && merchantBalance < actualPayAmount
+              }"
               @tap="selectMethod(method.id)"
             >
               <text class="delivery-way-icon">{{ method.id === 1 ? '💳' : method.id === 2 ? '🔵' : '💰' }}</text>
@@ -125,6 +162,10 @@
           <view v-if="pointsToUse > 0" class="detail-row discount">
             <text class="detail-label">积分抵扣</text>
             <text class="detail-value">-¥{{ formatAmount(pointsDiscount) }}</text>
+          </view>
+          <view v-if="godaDiscount > 0" class="detail-row discount">
+            <text class="detail-label">咯哒券抵扣</text>
+            <text class="detail-value">-¥{{ formatAmount(godaDiscount) }}</text>
           </view>
           <view class="detail-row total">
             <text class="detail-label">实际支付</text>
@@ -161,6 +202,38 @@
         </view>
         <text class="result-title">{{ paymentSuccess ? '支付成功' : '支付失败' }}</text>
         <text class="result-desc">{{ paymentSuccess ? '订单支付成功' : (paymentResultMsg || '支付失败，请重试或选择其他支付方式') }}</text>
+
+        <!-- 白酒单：提货 / 藏酒 二选一 -->
+        <view
+          v-if="paymentSuccess && isWineOrder && !postPayChosen"
+          class="wine-choice"
+          @tap.stop
+        >
+          <text class="wine-choice-title">酒品已入库</text>
+          <text class="wine-choice-sub">已自动进入藏酒排队，可等买家接手</text>
+
+          <view class="wine-choice-card primary" @tap="choosePostPay('cellar')">
+            <text class="choice-name">保持藏酒</text>
+            <text class="choice-desc">继续排队等买家，随时可提货</text>
+          </view>
+
+          <view class="wine-choice-card danger" @tap="choosePostPay('pickup')">
+            <text class="choice-name">我要提货</text>
+            <text class="choice-desc">合同编码将作废，请凭码到店提酒</text>
+          </view>
+
+          <text class="wine-choice-tip">如不操作，默认保持藏酒状态</text>
+        </view>
+
+        <!-- 已选择后的结果 -->
+        <view
+          v-if="paymentSuccess && isWineOrder && postPayChosen"
+          class="wine-choice-done"
+          @tap.stop
+        >
+          <text class="done-text">{{ postPayResultText }}</text>
+        </view>
+
         <view class="result-actions">
           <button v-if="paymentSuccess" class="result-btn primary" @tap="goToOrders">查看订单</button>
           <button v-else class="result-btn primary" @tap="hidePaymentResult">重新支付</button>
@@ -177,6 +250,13 @@
       <button class="retry-btn" @tap="loadOrder" v-if="orderNo">重试</button>
       <button class="back-btn" @tap="goBack">返回</button>
     </view>
+    <WineContractDialog
+      :visible="showContractDialog"
+      :contract-no="wineContractNo"
+      :price-fen="winePriceFen"
+      @confirm="onContractConfirm"
+      @cancel="showContractDialog = false"
+    />
   </view>
 </template>
 
@@ -186,6 +266,8 @@ import { onLoad, onShow } from '@dcloudio/uni-app'
 import { getPendingReferrer, clearPendingReferrer } from '@/utils/referral.js'
 import { getOfflineOrderDetail, getOrderDetail, offlinePayUnified } from '@/api/order.js'
 import { getMyCoupons } from '@/api/coupon.js'
+import { signWineContract, chooseWinePostPayAction } from '@/api/wine.js'
+import WineContractDialog from '@/components/WineContractDialog.vue'
 import { bindReferrer, getMobileByUserId } from '@/api/user.js'
 import {
   pickWechatPayParamsFromUnifiedResponse,
@@ -215,12 +297,39 @@ const couponList = ref([])
 const couponLoading = ref(false)
 const selectedCouponCount = ref(0)   // 选中的张数
 const loadingCoupons = ref(false)    // 优惠券加载状态
-const disablePoints = ref(true) // No authoritative offline points policy exists.
+const disablePoints = ref(false)
+const memberPoints = ref(0)      // user_assets.member_points
+const godaBalance = ref(0)       // user_assets.goda_coupon_balance
+const godaCouponAllowed = ref(false)
+const merchantBalance = ref(0)   // user_assets.merchant_balance
+// 白酒合同
+const isWineOrder = ref(false)
+const wineContractNo = ref('')
+const winePriceFen = ref(300000)
+const contractSignId = ref(null)
+const showContractDialog = ref(false)
+// 白酒支付后二选一
+const postPayChosen = ref(false)
+const postPayResultText = ref('')
 const orderAmount = computed(() => Number(orderData.value?.total_amount ?? orderData.value?.amount ?? 0))
 const pointsToUse = ref(0)
+const godaToUse = ref(0)
+const pointsInput = ref('')
+const godaInput = ref('')
 const orderEarnPoints = computed(() => Number(orderData.value?.earn_points ?? orderData.value?.earnPoints ?? 0))
-const pointsDiscount = computed(() => 0)
-const actualPayAmount = computed(() => Math.max(0, orderAmount.value - couponDiscount.value - pointsDiscount.value))
+// 积分抵：1 积分 = 1 元
+const pointsDiscount = computed(() => {
+  if (disablePoints.value) return 0
+  return Math.min(Number(pointsToUse.value) || 0, memberPoints.value)
+})
+// 咯哒券抵：1 张 = 1 元
+const godaDiscount = computed(() =>
+  Math.min(Number(godaToUse.value) || 0, godaBalance.value)
+)
+// 实际应付 = 原价 - 券 - 积分 - 咯哒券
+const actualPayAmount = computed(() =>
+  Math.max(0, orderAmount.value - couponDiscount.value - pointsDiscount.value - godaDiscount.value)
+)
 const rawResponseText = computed(() => {
   const r = rawOrderResponse.value
   if (r == null) return '暂无数据'
@@ -314,23 +423,81 @@ function clearCoupon() {
 // 新增：优惠券滑块变化处理
 const onCouponCountChange = (e) => {
   selectedCouponCount.value = e.detail.value
+  clampPointsUse()
+  clampGodaUse()
 }
 
-// 线下支付只保留微信支付
-const paymentMethods = [
+/** 积分上限：不超过会员积分，也不超过「原价 - 优惠券」 */
+const clampPointsUse = () => {
+  const cap = Math.min(memberPoints.value, Math.max(0, orderAmount.value - couponDiscount.value))
+  if (pointsToUse.value > cap) {
+    pointsToUse.value = Number(cap.toFixed(2))
+    pointsInput.value = pointsToUse.value ? String(pointsToUse.value) : ''
+  }
+}
+
+/** 咯哒券上限：不超过余额，也不超过「原价 - 优惠券 - 积分」 */
+const clampGodaUse = () => {
+  const cap = Math.min(godaBalance.value, Math.max(0, orderAmount.value - couponDiscount.value - pointsDiscount.value))
+  if (godaToUse.value > cap) {
+    godaToUse.value = Number(cap.toFixed(2))
+    godaInput.value = godaToUse.value ? String(godaToUse.value) : ''
+  }
+}
+
+const onPointsInput = (e) => {
+  const raw = e?.detail?.value ?? e?.target?.value ?? ''
+  let v = Number(raw) || 0
+  if (v < 0) v = 0
+  // 上限：不能超过会员积分，也不能超过「原价 - 优惠券」
+  const cap = Math.min(memberPoints.value, Math.max(0, orderAmount.value - couponDiscount.value))
+  if (v > cap) v = cap
+  pointsToUse.value = Number(v.toFixed(2))
+  pointsInput.value = pointsToUse.value ? String(pointsToUse.value) : ''
+  console.log('[积分输入] raw=', raw, 'pointsToUse=', pointsToUse.value, 'cap=', cap)
+}
+
+const onGodaInput = (e) => {
+  const raw = e?.detail?.value ?? e?.target?.value ?? ''
+  let v = Number(raw) || 0
+  if (v < 0) v = 0
+  const cap = Math.min(godaBalance.value, Math.max(0, orderAmount.value - couponDiscount.value - pointsDiscount.value))
+  if (v > cap) v = cap
+  godaToUse.value = Number(v.toFixed(2))
+  godaInput.value = godaToUse.value ? String(godaToUse.value) : ''
+  console.log('[咯哒券输入] raw=', raw, 'godaToUse=', godaToUse.value, 'cap=', cap)
+}
+
+// 线下支付：微信 + 商家余额
+const paymentMethods = computed(() => [
   {
     id: 1,
     name: '微信支付',
     desc: '使用微信支付',
     iconClass: 'icon-weixin'
+  },
+  {
+    id: 3,
+    name: '商家余额',
+    desc: merchantBalance.value > 0
+      ? `可用 ¥${formatAmount(merchantBalance.value)}`
+      : '余额不足',
+    iconClass: 'icon-qianbao'
   }
-]
+])
 
 /**
  * 格式化金额
  */
 const formatAmount = (amount) => {
   return Number(amount || 0).toFixed(2)
+}
+
+/** 个数展示（积分分值 / 券张数）：整数不带小数，有小数保留 2 位 */
+const formatCount = (v) => {
+  const n = Number(v)
+  if (!Number.isFinite(n)) return '0'
+  return String(Number(n.toFixed(2)))
 }
 
 /**
@@ -425,12 +592,16 @@ async function loadCoupons() {
     loadingCoupons.value = false
   }
 }
-// 监听可用张数，首次自动设为最大（如果用户未手动选过）
+// 监听可用张数：仅首次自动全选，之后只在超额时下调
+let couponAutoSelected = false
 watch(availableCount, (newCount) => {
-  if (selectedCouponCount.value === 0 && newCount > 0) {
+  // 只在首次加载且用户还没选过时，自动全选
+  if (!couponAutoSelected && selectedCouponCount.value === 0 && newCount > 0) {
     selectedCouponCount.value = newCount
+    couponAutoSelected = true
+    return
   }
-  // 如果当前选择的张数超过可用张数（例如积分抵扣导致上限降低），自动下调
+  // 之后只在超过上限时下调（比如积分抵扣把可用额度压小了）
   if (selectedCouponCount.value > newCount) {
     selectedCouponCount.value = newCount
   }
@@ -439,6 +610,10 @@ watch(availableCount, (newCount) => {
  * 选择支付方式
  */
 const selectMethod = (methodId) => {
+  if (methodId === 3 && merchantBalance.value < actualPayAmount.value) {
+    uni.showToast({ title: '余额不足以支付本单', icon: 'none' })
+    return
+  }
   selectedMethod.value = methodId
 }
 
@@ -451,10 +626,7 @@ const loadOrder = async () => {
     loading.value = false
     return
   }
-  // 根据订单号前缀设置禁用积分标志（例如 OFF 开头的线下订单）
-  if (orderNo.value.startsWith('OFF')) {
-      disablePoints.value = true
-    }
+  // 仅在 URL 显式传 noPoints=1 时禁用积分；OFF 前缀不再强制禁用（后端已支持线下积分）
   if (disablePoints.value) pointsToUse.value = 0
   try {
     loading.value = true
@@ -543,6 +715,28 @@ const loadOrder = async () => {
     }
 
     orderData.value = order
+    // 会员积分 / 咯哒券余额（user_assets）
+    const ua = order?.user_assets || res?.user_assets || {}
+    memberPoints.value = Number(ua.member_points || 0)
+    godaBalance.value = Number(ua.goda_coupon_balance || 0)
+    merchantBalance.value = Number(ua.merchant_balance || 0)
+    godaCouponAllowed.value = !!order?.goda_coupon_allowed
+    // 白酒合同：订单详情若已带 contract_sign_id，重复进入不再签约
+    isWineOrder.value = !!order?.is_wine_order
+    wineContractNo.value = order?.contract_no || ''
+    winePriceFen.value = Math.round(Number(order?.amount ?? order?.total_amount ?? 0) * 100) || 300000
+    contractSignId.value = order?.contract_sign_id || null
+    // 已选过提货/藏酒：直接展示结果，不再让用户选
+    if (order?.post_pay_choice && order.post_pay_choice !== 'pending') {
+      postPayChosen.value = true
+      postPayResultText.value = order.post_pay_choice === 'pickup'
+        ? '已选择提货，合同编码已作废'
+        : '已保持藏酒状态，可在「藏酒排队」查看'
+    }
+    if (!godaCouponAllowed.value) {
+      godaToUse.value = 0
+      godaInput.value = ''
+    }
     console.log('[线下支付] 订单加载成功:', order)
     loading.value = false
     nextTick(() => {
@@ -585,6 +779,50 @@ const loadOrder = async () => {
 /**
  * 处理支付
  */
+const onContractConfirm = async (done) => {
+  try {
+    const res = await signWineContract(wineContractNo.value)
+    const d = (res && res.data) || res || {}
+    contractSignId.value = d.contract_sign_id || null
+    if (!contractSignId.value) throw new Error('签署结果缺少 contract_sign_id')
+    showContractDialog.value = false
+    uni.showToast({ title: '合同签署成功', icon: 'success' })
+    // 继续原支付流程
+    setTimeout(() => handlePayment(), 600)
+  } catch (e) {
+    uni.showToast({ title: e?.message || '签署失败', icon: 'none' })
+  } finally {
+    done && done()
+  }
+}
+
+/** 白酒支付后二选一：提货 / 藏酒 */
+const choosePostPay = async (choice) => {
+  if (postPayChosen.value) return
+  const cno = wineContractNo.value
+  if (!cno) {
+    uni.showToast({ title: '缺少合同编码', icon: 'none' })
+    return
+  }
+
+  uni.showLoading({ title: '处理中...' })
+  try {
+    const res = await chooseWinePostPayAction(cno, choice)
+    const d = (res && res.data) || res || {}
+    postPayChosen.value = true
+
+    if (choice === 'pickup') {
+      postPayResultText.value = `合同编码 ${cno} 已作废\n请凭码到店提货`
+    } else {
+      postPayResultText.value = `已保持藏酒状态\n可在「我的 → 藏酒排队」查看`
+    }
+    uni.hideLoading()
+  } catch (e) {
+    uni.hideLoading()
+    uni.showToast({ title: e?.message || '操作失败，请重试', icon: 'none' })
+  }
+}
+
 const handlePayment = async () => {
   if (paying.value) return
   
@@ -610,13 +848,24 @@ const handlePayment = async () => {
     return
   }
 
+  // 白酒订单必须先签署电子合同
+  if (isWineOrder.value && !contractSignId.value) {
+    if (!wineContractNo.value) {
+      uni.showToast({ title: '订单缺少合同编码，请重新扫码', icon: 'none' })
+      return
+    }
+    showContractDialog.value = true
+    return
+  }
+
   try {
     paying.value = true
     uni.showLoading({ title: '正在支付...' })
 
     const orderNumber = orderData.value.order_no || orderData.value.orderNo || orderNo.value
     const couponIds = selectedCouponIds.value.length ? selectedCouponIds.value : null
-	const pts = !disablePoints.value && pointsToUse.value > 0 ? pointsToUse.value * 100 : null
+	const pts = !disablePoints.value && pointsToUse.value > 0 ? String(pointsToUse.value) : null
+	const godaCoupons = godaToUse.value > 0 ? String(godaToUse.value) : null
 
     if (selectedMethod.value === 1) {
       // 微信支付（统一下单）
@@ -691,7 +940,7 @@ const handlePayment = async () => {
       // 有应付金额但四舍五入为 0 分时，至少 1 分，避免后端不下发 total_fee 导致「调用支付JSAPI缺少参数：total_fee」
       if (yuan > 0 && totalFeeFen < 1) totalFeeFen = 1
 
-      const res = await offlinePayUnified(orderNumber, couponIds, openid, userId, totalFeeFen, pts)
+      const res = await offlinePayUnified(orderNumber, couponIds, openid, userId, totalFeeFen, pts, godaCoupons, 'wechat', contractSignId.value)
 
 
       const payParamsRaw = pickWechatPayParamsFromUnifiedResponse(res)
@@ -699,14 +948,19 @@ const handlePayment = async () => {
       console.log('[线下支付] 统一下单响应:', JSON.stringify(res, null, 2))
       console.log('[线下支付] 解析出的 payParams:', JSON.stringify(payParamsRaw, null, 2))
 
-      if (payParamsRaw && payParamsRaw.paySign === 'ZERO_ORDER_SIGN') {
-        console.log('[线下支付] 零元订单，直接成功')
+      const needWx = res?.data?.need_wechat_pay !== false
+      if (!needWx || (payParamsRaw && payParamsRaw.paySign === 'ZERO_ORDER_SIGN')) {
+        // 零元单或已由服务端结算，跳过 requestPayment
+        console.log('[线下支付] 无需微信支付，直接成功')
         paymentSuccess.value = true
+        paymentResultMsg.value = ''
         showPaymentResult.value = true
-        console.log('[线下支付] 开始支付成功回调：绑定与推荐处理（零元订单）')
-        await bindToMerchantIfOffline()
-        await handleReferralCode()
-        console.log('[线下支付] 支付成功回调结束（零元订单）')
+        try {
+          await bindToMerchantIfOffline()
+          await handleReferralCode()
+        } catch (e) {
+          console.warn('[线下支付] 支付回调处理异常', e)
+        }
       } else {
         const payArgs = buildWxMiniProgramPaymentArgs(payParamsRaw)
         if (!payArgs || !payArgs.timeStamp || !payArgs.nonceStr || !payArgs.package || !payArgs.paySign) {
@@ -745,6 +999,31 @@ const handlePayment = async () => {
               reject(e)
             })
         })
+      }
+    } else if (selectedMethod.value === 3) {
+      // 余额支付：后端直接扣款结算，不需要调起微信
+      const userInfo = uni.getStorageSync('userInfo') || {}
+      const userId = userInfo.user_id ?? userInfo.id ?? userInfo.userId ?? userInfo.uid ?? null
+      const yuan = Number(amount) || 0
+      let totalFeeFen = Math.round(yuan * 100)
+      if (yuan > 0 && totalFeeFen < 1) totalFeeFen = 1
+      const res = await offlinePayUnified(
+        orderNumber, couponIds, null, userId, totalFeeFen, pts, godaCoupons, 'balance', contractSignId.value
+      )
+      // 后端返回 need_wechat_pay: false 代表已结算完成
+      if (res?.data?.need_wechat_pay === false || res?.data?.paid_immediately === true) {
+        console.log('[线下支付] 余额支付成功')
+        try {
+          await bindToMerchantIfOffline()
+          await handleReferralCode()
+        } catch (e) {
+          console.warn('[线下支付] 支付回调处理异常', e)
+        }
+        paymentSuccess.value = true
+        paymentResultMsg.value = ''
+        showPaymentResult.value = true
+      } else {
+        throw new Error('余额支付未完成，请稍后重试')
       }
     } else if (selectedMethod.value === 2) {
       uni.showToast({ title: '支付宝支付暂未开通', icon: 'none' })
@@ -978,8 +1257,8 @@ onLoad((options) => {
   }
   
   orderNo.value = orderNoFromParams.trim()
-  // 判断是否禁用积分：如果 URL 参数中 noPoints=1 或订单号以 OFF 开头
-  if (opts.noPoints === '1' || orderNo.value.startsWith('OFF')) {
+  // 仅在 URL 显式传 noPoints=1 时禁用积分
+  if (opts.noPoints === '1') {
       disablePoints.value = true
   }
   if (disablePoints.value) pointsToUse.value = 0
@@ -1363,6 +1642,10 @@ onMounted(() => {
   border-color: #3d6bff;
 }
 
+.delivery-way-option.disabled {
+  opacity: 0.45;
+}
+
 .delivery-way-icon {
   font-size: 40rpx;
   margin-right: 20rpx;
@@ -1659,5 +1942,81 @@ onMounted(() => {
   font-size: 24rpx;
   color: #999;
   margin-top: 8rpx;
+}
+
+/* 白酒支付后二选一 */
+.wine-choice {
+  width: 100%;
+  margin-top: 32rpx;
+  padding: 0 24rpx;
+}
+.wine-choice-title {
+  display: block;
+  text-align: center;
+  font-size: 26rpx;
+  color: #999;
+  margin-bottom: 20rpx;
+}
+.wine-choice-card {
+  background: #fff;
+  border: 2rpx solid #d4a24c;
+  border-radius: 16rpx;
+  padding: 28rpx;
+  margin-bottom: 16rpx;
+}
+.choice-name {
+  display: block;
+  font-size: 30rpx;
+  font-weight: bold;
+  color: #d4a24c;
+  margin-bottom: 8rpx;
+}
+.choice-desc {
+  display: block;
+  font-size: 24rpx;
+  color: #999;
+}
+
+.wine-choice-sub {
+  display: block;
+  text-align: center;
+  font-size: 24rpx;
+  color: #999;
+  margin-bottom: 24rpx;
+}
+
+.wine-choice-card.primary {
+  border-color: #d4a24c;
+}
+.wine-choice-card.primary .choice-name {
+  color: #d4a24c;
+}
+
+.wine-choice-card.danger {
+  border-color: #e8a0a0;
+}
+.wine-choice-card.danger .choice-name {
+  color: #e74c3c;
+}
+
+.wine-choice-tip {
+  display: block;
+  text-align: center;
+  font-size: 22rpx;
+  color: #bbb;
+  margin-top: 16rpx;
+}
+
+.wine-choice-done {
+  margin-top: 32rpx;
+  padding: 24rpx 32rpx;
+  background: #fff8e6;
+  border-radius: 12rpx;
+}
+.done-text {
+  font-size: 26rpx;
+  color: #8a6d1f;
+  line-height: 1.7;
+  white-space: pre-line;
 }
 </style>

@@ -37,14 +37,6 @@ export const exchangeCouponsForEggs = (payload, idempotencyKey) => {
 }
 
 /**
- * 咯哒券兑酒报价（不落单）
- * 本轮前端未接入（白酒商品域），保留备用。
- */
-export const quoteWineRedemption = (payload) => {
-  return request.post('/api/v1/wine/redemption-quotes', payload)
-}
-
-/**
  * 权益流水（本人）
  * @param {Object} [params] { asset_type, event_type, from, to, page, page_size }
  *   asset_type: all / point / rain / coupon / egg / goda_coupon

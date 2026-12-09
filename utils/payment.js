@@ -134,6 +134,12 @@ export const createOfflinePaymentOrder = (data) => {
   if (data.product_id !== undefined && data.product_id !== null && data.product_id !== '') {
     body.product_id = Number(data.product_id)
   }
+  // 白酒订单：签署后的合同签名 ID
+  if (data.contract_sign_id !== undefined && data.contract_sign_id !== null && data.contract_sign_id !== '') {
+    body.contract_sign_id = Number(data.contract_sign_id)
+  }
+  // 白酒订单：合同编码
+  if (data.contract_no) body.contract_no = String(data.contract_no)
   const bodyStr = JSON.stringify(body)
   console.log('[创建支付单] 请求体 POST /api/offline/dingdan/chuangjian', bodyStr)
   return request.post('/api/offline/dingdan/chuangjian', bodyStr)

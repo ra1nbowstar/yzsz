@@ -518,6 +518,12 @@
 					}
 				},
 				{
+					"path": "pages/wine/queue",
+					"style": {
+						"navigationBarTitleText": "藏酒排队"
+					}
+				},
+				{
 					"path": "pages/shop/orders",
 					"style": {
 						"navigationBarTitleText": "订单管理"

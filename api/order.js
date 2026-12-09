@@ -141,10 +141,13 @@ export const getPermanentCollectionQrcode = (merchant_id) => {
  * @param {String} openid 用户openid
  * @param {Number|String} user_id 用户ID
  * @param {Number} total_fee 支付金额（单位：分）
- * @param {Number|null} points_to_use 积分抵扣金额（单位：元，根据后端要求决定）
+ * @param {Number|String|null} points_to_use 使用积分（1 积分 = 1 元）
+ * @param {Number|String|null} goda_coupons_to_use 使用咯哒券张数（1 张 = 1 元）
+ * @param {String} pay_method 支付方式：wechat（默认）/ balance
+ * @param {Number|String|null} contract_sign_id 白酒合同签名 ID
  * @returns {Promise}
  */
-export const offlinePayUnified = (order_no, coupon_id = null, openid = '', user_id = null, total_fee = null, points_to_use = null) => {
+export const offlinePayUnified = (order_no, coupon_id = null, openid = '', user_id = null, total_fee = null, points_to_use = null, goda_coupons_to_use = null, pay_method = 'wechat', contract_sign_id = null) => {
   if (!order_no || !String(order_no).trim()) {
     return Promise.reject(new Error('订单号不能为空'))
   }
@@ -152,6 +155,9 @@ export const offlinePayUnified = (order_no, coupon_id = null, openid = '', user_
   let query = `order_no=${orderNoStr}`
   if (coupon_id != null && coupon_id !== '') {
     query += `&coupon_id=${encodeURIComponent(String(coupon_id))}`
+  }
+  if (contract_sign_id != null && contract_sign_id !== '') {
+    query += `&contract_sign_id=${encodeURIComponent(String(contract_sign_id))}`
   }
   const body = {}
   if (openid && String(openid).trim()) body.openid = String(openid).trim()
@@ -161,8 +167,14 @@ export const offlinePayUnified = (order_no, coupon_id = null, openid = '', user_
     const fen = Math.max(0, Math.round(Number(total_fee)))
     body.total_fee = fen
   }
-  if (points_to_use != null && Number(points_to_use) !== 0) {
-    return Promise.reject(new Error('线下积分抵扣规则未接入，暂不可用'))
+  if (points_to_use != null && points_to_use !== '' && Number(points_to_use) !== 0) {
+    body.points_to_use = String(points_to_use)
+  }
+  if (goda_coupons_to_use != null && goda_coupons_to_use !== '' && Number(goda_coupons_to_use) !== 0) {
+    body.goda_coupons_to_use = String(goda_coupons_to_use)
+  }
+  if (pay_method && pay_method !== 'wechat') {
+    body.pay_method = String(pay_method)
   }
   return request.post(`/api/offline/zhifu/tongyi?${query}`, body)
 }
