@@ -107,11 +107,19 @@
           <view class="section-label">本人银行卡</view>
           <view class="form-item">
             <text class="form-label">开户银行</text>
-            <input class="form-input" v-model="form.bank_name" placeholder="请输入开户银行名称" placeholder-class="placeholder" />
+            <input class="form-input" v-model="form.bank_name" placeholder="银行简称，如：中国农业银行" placeholder-class="placeholder" />
+          </view>
+          <view class="form-item">
+            <text class="form-label">开户支行全称</text>
+            <input class="form-input" v-model="form.bank_branch" placeholder="含支行全称，如：中国农业银行股份有限公司XX支行" placeholder-class="placeholder" />
           </view>
           <view class="form-item">
             <text class="form-label">银行卡号</text>
-            <input class="form-input" v-model="form.bank_account" placeholder="请输入本人银行卡号" placeholder-class="placeholder" type="number" />
+            <input class="form-input" v-model="form.bank_account" placeholder="请输入本人银行卡号（纯数字）" placeholder-class="placeholder" type="number" />
+          </view>
+          <view class="form-item">
+            <text class="form-label">开户地区码</text>
+            <input class="form-input" v-model="form.bank_address_code" placeholder="6位省市地区码，如：421003" placeholder-class="placeholder" type="number" maxlength="6" />
           </view>
         </view>
         <view class="upload-card">
@@ -256,12 +264,20 @@
         <view class="form-card">
           <view class="section-label">对公账户</view>
           <view class="form-item">
-            <text class="form-label">对公银行名称</text>
-            <input class="form-input" v-model="form.bank_name" placeholder="请输入开户银行名称" placeholder-class="placeholder" />
+            <text class="form-label">开户银行 *</text>
+            <input class="form-input" v-model="form.bank_name" placeholder="银行简称，如：中国农业银行" placeholder-class="placeholder" />
           </view>
           <view class="form-item">
-            <text class="form-label">对公账户</text>
-            <input class="form-input" v-model="form.bank_account" placeholder="请输入银行账号" placeholder-class="placeholder" type="number" />
+            <text class="form-label">开户支行全称 *</text>
+            <input class="form-input" v-model="form.bank_branch" placeholder="含支行全称，如：中国农业银行股份有限公司XX支行" placeholder-class="placeholder" />
+          </view>
+          <view class="form-item">
+            <text class="form-label">对公账户 *</text>
+            <input class="form-input" v-model="form.bank_account" placeholder="请输入银行账号（纯数字）" placeholder-class="placeholder" type="number" />
+          </view>
+          <view class="form-item">
+            <text class="form-label">开户地区码 *</text>
+            <input class="form-input" v-model="form.bank_address_code" placeholder="6位省市地区码，如：421003" placeholder-class="placeholder" type="number" maxlength="6" />
           </view>
         </view>
         <view class="form-card agent-card">
@@ -491,7 +507,9 @@ const form = reactive({
   legalFrontList: [],
   legalBackList: [],
   bank_name: '',
+  bank_branch: '',
   bank_account: '',
+  bank_address_code: '',
   bankCard: '',
   // 经办人
   agent_name: '',
@@ -537,7 +555,10 @@ function _mapDraftToForm(rec) {
     if (s.business_category) form.business_category = s.business_category
     if (!form.legal_name && lic.legal_person) form.legal_name = lic.legal_person
     if (b.account_number || b.number) form.bank_account = b.account_number || b.number
-    if (b.bank_name || b.account_bank) form.bank_name = b.bank_name || b.account_bank
+    if (b.account_bank) form.bank_name = b.account_bank
+    else if (b.bank_name) form.bank_name = b.bank_name
+    if (b.bank_name) form.bank_branch = b.bank_name
+    if (b.bank_address_code) form.bank_address_code = b.bank_address_code
   } catch (e) { console.warn('map draft failed', e) }
 }
 
@@ -613,7 +634,9 @@ function saveFormToStorage(t) {
       payload.contact_email = form.contact_email
       payload.merchant_shortname = form.merchant_shortname
       payload.bank_name = form.bank_name
+      payload.bank_branch = form.bank_branch
       payload.bank_account = form.bank_account
+      payload.bank_address_code = form.bank_address_code
       payload.bankCard = form.bankCard
     } else {
       payload.company_name = form.company_name
@@ -627,7 +650,9 @@ function saveFormToStorage(t) {
       payload.legalFrontList = form.legalFrontList || []
       payload.legalBackList = form.legalBackList || []
       payload.bank_name = form.bank_name
+      payload.bank_branch = form.bank_branch
       payload.bank_account = form.bank_account
+      payload.bank_address_code = form.bank_address_code
       payload.storeEntrance = form.storeEntrance
       payload.goodsDisplay = form.goodsDisplay
       payload.agent_name = form.agent_name
@@ -840,17 +865,19 @@ function _trimText(v) {
   return String(v ?? '').trim()
 }
 
-// 统一银行账户结构：后端只认 BANK_ACCOUNT_TYPE_CORPORATE / BANK_ACCOUNT_TYPE_PERSONAL
+// 统一银行账户结构：account_bank 传银行简称，bank_name 传开户支行全称，bank_address_code 必填6位
 function buildBankAccountInfo() {
   const isEnt = isEnterprise.value
   const bankName = _trimText(form.bank_name)
+  const bankBranch = _trimText(form.bank_branch) || bankName
+  const regionCode = _trimText(form.bank_address_code) || '100000'
   return {
     account_type: isEnt ? 'BANK_ACCOUNT_TYPE_CORPORATE' : 'BANK_ACCOUNT_TYPE_PERSONAL',
     account_name: isEnt ? _trimText(form.company_name) : _trimText(form.name),
-    account_number: _trimText(form.bank_account),
+    account_number: _trimText(form.bank_account).replace(/[\s-]/g, ''),
     account_bank: bankName,
-    bank_name: bankName,
-    bank_address_code: '100000'
+    bank_name: bankBranch,
+    bank_address_code: regionCode
   }
 }
 
@@ -908,6 +935,16 @@ async function submitCert() {
         submitting.value = false
         return
       }
+      if (!_trimText(form.bank_branch)) {
+        uni.showToast({ title: '请填写开户支行全称', icon: 'none' })
+        submitting.value = false
+        return
+      }
+      if (!/^\d{6}$/.test(_trimText(form.bank_address_code))) {
+        uni.showToast({ title: '请填写6位开户地区码（如 421003）', icon: 'none' })
+        submitting.value = false
+        return
+      }
       if (!form.bankCard) {
         uni.showToast({ title: '请上传本人银行卡照片', icon: 'none' })
         submitting.value = false
@@ -939,7 +976,17 @@ async function submitCert() {
         return
       }
       if (!_trimText(form.bank_name) || !_trimText(form.bank_account)) {
-        uni.showToast({ title: '请填写对公银行名称和对公账户', icon: 'none' })
+        uni.showToast({ title: '请填写开户银行和对公账户', icon: 'none' })
+        submitting.value = false
+        return
+      }
+      if (!_trimText(form.bank_branch)) {
+        uni.showToast({ title: '请填写开户支行全称', icon: 'none' })
+        submitting.value = false
+        return
+      }
+      if (!/^\d{6}$/.test(_trimText(form.bank_address_code))) {
+        uni.showToast({ title: '请填写6位开户地区码（如 421003）', icon: 'none' })
         submitting.value = false
         return
       }
