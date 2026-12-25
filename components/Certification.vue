@@ -107,7 +107,9 @@
           <view class="section-label">本人银行卡</view>
           <view class="form-item">
             <text class="form-label">开户银行</text>
-            <input class="form-input" v-model="form.bank_name" placeholder="银行简称，如：中国农业银行" placeholder-class="placeholder" />
+            <picker mode="selector" :range="BANK_SHORT_NAMES" :value="bankShortIndex" @change="onBankShortChange">
+              <view class="form-input picker-input" :class="{ placeholder: !form.bank_name }">{{ form.bank_name || '请选择开户银行（微信官方简称）' }}</view>
+            </picker>
           </view>
           <view class="form-item">
             <text class="form-label">开户支行全称</text>
@@ -265,7 +267,9 @@
           <view class="section-label">对公账户</view>
           <view class="form-item">
             <text class="form-label">开户银行 *</text>
-            <input class="form-input" v-model="form.bank_name" placeholder="银行简称，如：中国农业银行" placeholder-class="placeholder" />
+            <picker mode="selector" :range="BANK_SHORT_NAMES" :value="bankShortIndex" @change="onBankShortChange">
+              <view class="form-input picker-input" :class="{ placeholder: !form.bank_name }">{{ form.bank_name || '请选择开户银行（微信官方简称）' }}</view>
+            </picker>
           </view>
           <view class="form-item">
             <text class="form-label">开户支行全称 *</text>
@@ -289,6 +293,10 @@
           <view class="form-item">
             <text class="form-label">法人身份证号</text>
             <input class="form-input" v-model="form.legal_id" placeholder="18位身份证号" placeholder-class="placeholder" type="idcard" />
+          </view>
+          <view class="form-item">
+            <text class="form-label">法人证件住址 *</text>
+            <input class="form-input" v-model="form.id_card_address" placeholder="身份证上的住址（与证件一致）" placeholder-class="placeholder" />
           </view>
           <view class="form-item">
             <text class="form-label">法人身份证有效期起</text>
@@ -456,6 +464,13 @@ function _today() {
 const periodBeginValue = computed(() => _parsePeriodToValue(form.id_card_period_begin))
 const periodEndValue = computed(() => _parsePeriodToValue(form.id_card_period_end))
 
+const bankShortIndex = computed(() => {
+  const direct = BANK_SHORT_NAMES.indexOf(_trimText(form.bank_name))
+  if (direct >= 0) return direct
+  const idx = BANK_SHORT_NAMES.indexOf(normalizeWechatBankName(form.bank_name))
+  return idx >= 0 ? idx : 0
+})
+
 const FIELD_TO_MEDIA_TYPE = {
   idFrontList: 'id_card_front',
   idBackList: 'id_card_back',
@@ -471,6 +486,35 @@ const FIELD_TO_MEDIA_TYPE = {
   storeEntrance: 'store_entrance',
   goodsDisplay: 'goods_display',
   bankCard: 'bank_card'
+}
+
+// 微信特约商户进件支持的官方开户银行简称（注意：不是「中国农业银行」这类全称）
+const BANK_SHORT_NAMES = [
+  '工商银行', '农业银行', '建设银行', '中国银行', '交通银行', '招商银行',
+  '浦发银行', '兴业银行', '民生银行', '中信银行', '光大银行', '广发银行',
+  '平安银行', '北京银行', '华夏银行', '邮政储蓄银行', '宁波银行', '其他银行'
+]
+
+const BANK_ALIAS_TO_SHORT = {
+  '中国工商银行': '工商银行', '工商银行': '工商银行',
+  '中国农业银行': '农业银行', '农业银行': '农业银行',
+  '中国建设银行': '建设银行', '建设银行': '建设银行',
+  '中国银行': '中国银行', '交通银行': '交通银行', '招商银行': '招商银行',
+  '上海浦东发展银行': '浦发银行', '浦发银行': '浦发银行',
+  '兴业银行': '兴业银行',
+  '中国民生银行': '民生银行', '民生银行': '民生银行',
+  '中信银行': '中信银行',
+  '中国光大银行': '光大银行', '光大银行': '光大银行',
+  '广发银行': '广发银行', '平安银行': '平安银行', '北京银行': '北京银行',
+  '华夏银行': '华夏银行',
+  '中国邮政储蓄银行': '邮政储蓄银行', '邮政储蓄银行': '邮政储蓄银行',
+  '宁波银行': '宁波银行', '其他银行': '其他银行'
+}
+
+const normalizeWechatBankName = (raw) => {
+  const s = String(raw ?? '').trim()
+  if (!s) return ''
+  return BANK_ALIAS_TO_SHORT[s] || (BANK_SHORT_NAMES.includes(s) ? s : '其他银行')
 }
 
 const step = ref(0)
@@ -516,6 +560,7 @@ const form = reactive({
   agent_id: '',
   legal_name: '',
   legal_id: '',
+  id_card_address: '',
   agentAuth: '',
   mobile_phone: '',
   contact_email: '',
@@ -546,6 +591,7 @@ function _mapDraftToForm(rec) {
       if (type.value === 'enterprise') form.legal_id = idCard.id_card_number
       else form.id = idCard.id_card_number
     }
+    if (idCard.id_card_address) form.id_card_address = idCard.id_card_address
     if (idCard.card_period_begin) form.id_card_period_begin = (idCard.card_period_begin === '9999-12-31' || idCard.card_period_begin === '长期') ? '长期' : idCard.card_period_begin
     if (idCard.card_period_end) form.id_card_period_end = (idCard.card_period_end === '9999-12-31' || idCard.card_period_end === '长期') ? '长期' : idCard.card_period_end
     const creditCode = s.credit_code || lic.license_number || ''
@@ -577,11 +623,15 @@ function onPeriodBeginChange(e) {
   if (v === '长期') form.id_card_period_end = '长期'
 }
 
+function onBankShortChange(e) {
+  const idx = Number(e.detail?.value ?? 0)
+  form.bank_name = BANK_SHORT_NAMES[idx] || ''
+}
+
 function onPeriodEndChange(e) {
   const val = (e.detail?.value || []).map(Number)
   const v = _valueToPeriod(val)
   form.id_card_period_end = v
-  if (v === '长期') form.id_card_period_begin = '长期'
 }
 
 function onMobilePhoneInput(e) {
@@ -659,6 +709,7 @@ function saveFormToStorage(t) {
       payload.agent_id = form.agent_id
       payload.legal_name = form.legal_name
       payload.legal_id = form.legal_id
+      payload.id_card_address = form.id_card_address
       payload.id_card_period_begin = form.id_card_period_begin
       payload.id_card_period_end = form.id_card_period_end
       payload.agentAuth = form.agentAuth
@@ -867,11 +918,11 @@ function _trimText(v) {
   return String(v ?? '').trim()
 }
 
-// 统一银行账户结构：account_bank 传银行简称，bank_name 传开户支行全称，bank_address_code 必填6位
+// 统一银行账户结构：account_bank 传微信官方银行简称，bank_name 传开户支行全称，bank_address_code 必填6位
 function buildBankAccountInfo() {
   const isEnt = isEnterprise.value
-  const bankName = _trimText(form.bank_name)
-  const bankBranch = _trimText(form.bank_branch) || bankName
+  const bankName = normalizeWechatBankName(form.bank_name)
+  const bankBranch = _trimText(form.bank_branch) || _trimText(form.bank_name)
   const regionCode = _trimText(form.bank_address_code) || '100000'
   return {
     account_type: isEnt ? 'BANK_ACCOUNT_TYPE_CORPORATE' : 'BANK_ACCOUNT_TYPE_PERSONAL',
@@ -976,6 +1027,11 @@ async function submitCert() {
       if (!form.company_name || !form.credit_code) { uni.showToast({ title: '请填写企业名称与统一社会信用代码', icon: 'none' }); submitting.value = false; return }
       if (!(form.legal_name || '').trim() || !(form.legal_id || '').trim()) {
         uni.showToast({ title: '请填写法人姓名和法人身份证号', icon: 'none' })
+        submitting.value = false
+        return
+      }
+      if (!(form.id_card_address || '').trim()) {
+        uni.showToast({ title: '请填写法人证件住址（与身份证一致）', icon: 'none' })
         submitting.value = false
         return
       }
@@ -1155,6 +1211,7 @@ async function submitCert() {
       id_card_info: {
         id_card_name: idCardName,
         id_card_number: idCardNumber,
+        id_card_address: (form.id_card_address || '').trim(),
         id_card_copy: idCardCopy,
         id_card_national: idCardNational,
         card_period_begin: periodBegin,
@@ -1242,7 +1299,8 @@ async function saveDraft() {
       id_doc_type: 'IDENTIFICATION_TYPE_IDCARD',
       id_card_info: {
         id_card_name: (isEnterprise.value ? (form.legal_name || '') : (form.name || '')).trim(),
-        id_card_number: (isEnterprise.value ? (form.legal_id || '') : (form.id || '')).trim().toUpperCase()
+        id_card_number: (isEnterprise.value ? (form.legal_id || '') : (form.id || '')).trim().toUpperCase(),
+        id_card_address: (form.id_card_address || '').trim()
       }
     }
     const bank_account_info = buildBankAccountInfo()
