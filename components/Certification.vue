@@ -570,24 +570,46 @@ const form = reactive({
 const currentApplyment = ref(null)
 const mediaList = ref([])
 
+function _isMaskedValue(v) {
+  return typeof v === 'string' && v.includes('*')
+}
+
+function _extractRejectReason(rec) {
+  if (!rec) return ''
+  const msg = rec.applyment_state_msg || rec.reject_reason
+  if (msg) return String(msg)
+  const detail = rec.audit_detail
+  let arr = detail
+  if (typeof arr === 'string') {
+    try { arr = JSON.parse(arr) } catch (e) { return arr }
+  }
+  if (Array.isArray(arr)) {
+    const reasons = arr
+      .map(it => (it && (it.reject_reason || it.reason || it.state_msg)) || '')
+      .filter(Boolean)
+    if (reasons.length) return Array.from(new Set(reasons)).join('；')
+  }
+  return ''
+}
+
 function _mapDraftToForm(rec) {
   if (!rec) return
   try {
     const s = rec.subject_info || {}
     const b = rec.bank_account_info || {}
     const lic = s.business_license_info || {}
-    // map common fields if present（兼容旧扁平字段与微信 business_license_info 结构）
-    if (s.name) form.name = s.name
-    if (s.id_number) form.id = s.id_number
+    // map common fields if present（兼容旧扁平字段与微信 business_license_info 结构；脱敏字段不覆盖本地表单）
+    if (s.name && !_isMaskedValue(s.name)) form.name = s.name
+    if (s.id_number && !_isMaskedValue(s.id_number)) form.id = s.id_number
     const companyName = s.company_name || lic.merchant_name || ''
     if (companyName) form.company_name = companyName
     if (s.merchant_shortname) form.merchant_shortname = s.merchant_shortname
     const idCard = s.identity_info?.id_card_info || s.identity_info || {}
-    if (idCard.id_card_name) {
+    if (idCard.id_card_name && !_isMaskedValue(idCard.id_card_name)) {
       if (type.value === 'enterprise') form.legal_name = idCard.id_card_name
       else form.name = idCard.id_card_name
     }
-    if (idCard.id_card_number) {
+    if (idCard.id_card_number && !_isMaskedValue(idCard.id_card_number)) {
       if (type.value === 'enterprise') form.legal_id = idCard.id_card_number
       else form.id = idCard.id_card_number
     }
@@ -771,7 +793,7 @@ onMounted(() => {
     if (!form.id_card_period_end) form.id_card_period_end = _today()
   }
 
-  // try to load existing draft for current user
+  // try to load existing draft / latest submitted application for current user
   (async () => {
     try {
       const drafts = await listApplyments({ is_draft: 1 })
@@ -780,6 +802,26 @@ onMounted(() => {
         _mapDraftToForm(currentApplyment.value)
         // set UI to draft editing (只有在未通过上面路由/存储初始化时需要)
         if (!step.value) step.value = 1
+      } else {
+        const submitted = await listApplyments({ is_draft: 0 })
+        const latest = (submitted || [])
+          .filter(item => item && item.applyment_state && item.applyment_state !== 'APPLYMENT_STATE_EDITTING')
+          .sort((a, b) => Number(b.id || 0) - Number(a.id || 0))[0]
+        if (latest) {
+          currentApplyment.value = latest
+          if (latest.onboarding_role && !onboardingRole.value) onboardingRole.value = latest.onboarding_role
+          _mapDraftToForm(latest)
+          if (latest.applyment_state === 'APPLYMENT_STATE_REJECTED') {
+            status.value = 'rejected'
+            rejectReason.value = _extractRejectReason(latest)
+          } else if (latest.applyment_state === 'APPLYMENT_STATE_FINISHED') {
+            status.value = 'approved'
+          } else {
+            status.value = 'under_review'
+          }
+          step.value = 2
+          await loadApplymentMedia()
+        }
       }
     } catch (e) { console.warn('load drafts failed', e) }
   })()
@@ -799,7 +841,7 @@ onMounted(() => {
           } else if (rec.applyment_state === 'APPLYMENT_STATE_REJECTED') {
             status.value = 'rejected'
             submitting.value = false
-            rejectReason.value = rec.applyment_state_msg || '被驳回'
+            rejectReason.value = _extractRejectReason(rec) || rec.applyment_state_msg || '被驳回'
             saveStatusMeta('rejected', rejectReason.value)
           } else if (rec.applyment_state === 'APPLYMENT_STATE_AUDITING' || rec.applyment_state === 'APPLYMENT_STATE_AUDITING') {
             status.value = 'under_review'
@@ -1121,8 +1163,11 @@ async function submitCert() {
       mobile_phone: contactInfoForSubmit.mobile_phone,
       contact_email: contactInfoForSubmit.contact_email
     }
+    const isRejectedRecord = !!(currentApplyment.value && currentApplyment.value.applyment_state === 'APPLYMENT_STATE_REJECTED')
     if (!currentApplyment.value) {
       currentApplyment.value = await createDraft({ subject_type: isEnterprise.value ? 'SUBJECT_TYPE_ENTERPRISE' : 'SUBJECT_TYPE_INDIVIDUAL', subject_info, contact_info: _contact, bank_account_info, onboarding_role: onboardingRole.value || undefined })
+    } else if (isRejectedRecord) {
+      // 被驳回记录：直接沿用原 applyment_id 重新上传材料并提交，不新建草稿/申请单
     } else if (Number(currentApplyment.value.is_draft) === 1) {
       await updateDraft(currentApplyment.value.id, { subject_type: isEnterprise.value ? 'SUBJECT_TYPE_ENTERPRISE' : 'SUBJECT_TYPE_INDIVIDUAL', subject_info, contact_info: _contact, bank_account_info, onboarding_role: onboardingRole.value || undefined })
     } else {
@@ -1315,9 +1360,15 @@ async function saveDraft() {
       business_category_locked: false
     }
 
-    const rec = currentApplyment.value && Number(currentApplyment.value.is_draft) === 1
-      ? await updateDraft(currentApplyment.value.id || currentApplyment.value.applyment_id, payload)
-      : await createDraft(payload)
+    let rec
+    if (currentApplyment.value && currentApplyment.value.applyment_state === 'APPLYMENT_STATE_REJECTED') {
+      // 驳回记录不新建草稿，直接沿用原申请单 ID 上传修正材料
+      rec = currentApplyment.value
+    } else if (currentApplyment.value && Number(currentApplyment.value.is_draft) === 1) {
+      rec = await updateDraft(currentApplyment.value.id || currentApplyment.value.applyment_id, payload)
+    } else {
+      rec = await createDraft(payload)
+    }
     currentApplyment.value = rec
     const applymentId = rec.id || rec.applyment_id
     if (!applymentId) throw new Error('未获取服务端草稿编号')
@@ -1364,7 +1415,7 @@ async function refreshApplyment() {
       } else if (fresh.applyment_state === 'APPLYMENT_STATE_REJECTED') {
         status.value = 'rejected'
         submitting.value = false
-        rejectReason.value = fresh.applyment_state_msg || fresh.reject_reason || '被驳回'
+        rejectReason.value = _extractRejectReason(fresh) || fresh.applyment_state_msg || fresh.reject_reason || '被驳回'
         saveStatusMeta('rejected', rejectReason.value)
       } else if (fresh.applyment_state === 'APPLYMENT_STATE_AUDITING') {
         status.value = 'under_review'
