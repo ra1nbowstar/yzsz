@@ -698,6 +698,8 @@ onMounted(() => {
     }
     if (chosen) {
       type.value = chosen
+      if (chosen === 'enterprise') onboardingRole.value = 'enterprise_merchant'
+      else if (chosen === 'personal') onboardingRole.value = 'natural_person'
       // 直接进入表单步骤
       step.value = 1
     } else {

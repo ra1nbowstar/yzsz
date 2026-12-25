@@ -150,11 +150,11 @@
 					<text class="menu-arrow">›</text>
 				</view>
 			</view>
-			<!-- 暂时隐藏商家中心入口,保留代码 -->
-			<view v-if="false" class="menu-item" @tap="onEnterShopMode">
+			<!-- 商家/平台入口：普通会员显示商家认证，商家显示商家中心，平台用户显示平台中心 -->
+			<view v-if="isLoggedIn" class="menu-item" @tap="onEnterShopMode">
 				<view class="menu-left">
 					<text class="iconfont icon-shangjiarenzheng menu-icon"></text>
-					<text class="menu-text">商家中心</text>
+					<text class="menu-text">{{ isPlatformUser ? '平台中心' : (isShopUser ? '商家中心' : '商家认证') }}</text>
 				</view>
 				<view class="menu-right">
 					<text class="menu-arrow">›</text>
@@ -453,6 +453,9 @@ function closeMerchantCertModal() {
 
 function chooseCertType(type) {
 	try { uni.setStorageSync('cert_last_type', type) } catch (e) {}
+	try {
+		uni.setStorageSync('cert_onboarding_role', type === 'enterprise' ? 'enterprise_merchant' : 'natural_person')
+	} catch (e) {}
 	// 关闭弹窗并跳转到独立页面，传递 type 参数
 	showMerchantCertModal.value = false
 	uni.navigateTo({ url: `/subPackages/page2/pages/merchant/certification?type=${type}` })
