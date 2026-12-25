@@ -267,7 +267,7 @@ const doExchangeEgg = async () => {
 	}
 	// 除零保护：实时咯哒值为 0/不可用时不做除法、不提交
 	const v = pending ? pending.body.expected_unit_value : String(unitValue.value)
-	if (!/^(?:0|[1-9][0-9]*)(?:\.[0-9]{1,6})?$/.test(v) || Number(v) <= 0) {
+	if (!/^(?:0|[1-9][0-9]*)(?:\.[0-9]{1,8})?$/.test(v) || Number(v) <= 0) {
 		uni.showToast({ title: '暂不可计算', icon: 'none' })
 		return
 	}
@@ -301,7 +301,7 @@ const doExchangeEggToGoda = async () => {
 
 	// 必须用原始值，不能传 formatQty 处理后的 4 位
 	const v = pending ? pending.body.expected_unit_value : String(unitValue.value)
-	if (!/^(?:0|[1-9][0-9]*)(?:\.[0-9]{1,6})?$/.test(v) || Number(v) <= 0) {
+	if (!/^(?:0|[1-9][0-9]*)(?:\.[0-9]{1,8})?$/.test(v) || Number(v) <= 0) {
 		uni.showToast({ title: '暂不可转化', icon: 'none' })
 		return
 	}

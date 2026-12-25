@@ -33,7 +33,7 @@
             @input="onAmountInput"
           />
         </view>
-        <text class="tip">将发放 N 张 1 元优惠券到该用户账户</text>
+        <text class="tip">将发放 N 张 1 元优惠券到该用户账户（从该用户雨点余额按 1 元/张扣除，雨点不足时无法发放）</text>
       </view>
 
       <!-- 适用商品范围 -->
@@ -111,7 +111,24 @@
 
 <script setup>
 import { ref } from 'vue'
-import { distributeCoupon, exchangeCouponsApi} from '@/api/coupon.js'
+import { distributeCoupon, exchangeCouponsApi } from '@/api/coupon.js'
+import { discardCommerceAttempt } from '@/utils/commerce-attempt.js'
+
+// 统一处理「上次请求结果未确认」死锁：让用户明确选择是否丢弃旧记录后重试
+const recoverUnresolvedAttempt = (operation, retry) => {
+  uni.showModal({
+    title: '上次发放结果未确认',
+    content: '检测到上一次发券请求未收到明确结果（可能已成功，也可能因网络中断未发出）。请先核对目标用户卡包；如确认未到账，可清除旧记录后重新发放。',
+    confirmText: '清除旧记录并重试',
+    cancelText: '先核对卡包',
+    success: (res) => {
+      if (res.confirm) {
+        discardCommerceAttempt(operation)
+        retry()
+      }
+    }
+  })
+}
 
 const submitting = ref(false)
 // 张数输入过滤，只允许整数，禁止小数点
@@ -176,6 +193,10 @@ const confirmBatchGrant = async () => {
     }
   } catch (error) {
     console.error('批量发放失败', error)
+    if (error?.code === 'ATTEMPT_UNRESOLVED') {
+      recoverUnresolvedAttempt('coupon-exchange', confirmBatchGrant)
+      return
+    }
     uni.showToast({ title: error.message || '网络错误', icon: 'none' })
   } finally {
     batchSubmitting.value = false
@@ -207,6 +228,9 @@ const handleDistribute = async () => {
   if (!/^[1-9][0-9]*$/.test(count)) {
     return uni.showToast({ title: '请输入有效的整数张数（大于0）', icon: 'none' })
   }
+  if (Number(count) > 1000) {
+    return uni.showToast({ title: '单次最多发放 1000 张', icon: 'none' })
+  }
 
   submitting.value = true
   
@@ -231,8 +255,22 @@ const handleDistribute = async () => {
     
   } catch (error) {
     console.error('发放优惠券失败:', error)
-    uni.showToast({ 
-      title: error.message || error.msg || '发放失败，请重试', 
+    if (error?.code === 'ATTEMPT_UNRESOLVED') {
+      recoverUnresolvedAttempt('coupon-issue', handleDistribute)
+      return
+    }
+    const rawMsg = error?.message || error?.msg || '发放失败，请重试'
+    if (error?.statusCode === 400 && /true_total_points|余额不足/.test(rawMsg)) {
+      uni.showModal({
+        title: '无法发放',
+        content: '接收用户的雨点余额不足。发券会从该用户的雨点余额按 1 元/张扣减，请先确认该用户雨点是否足够。',
+        showCancel: false,
+        confirmText: '知道了'
+      })
+      return
+    }
+    uni.showToast({
+      title: rawMsg,
       icon: 'none',
       duration: 2000
     })

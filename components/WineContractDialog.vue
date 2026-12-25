@@ -1,50 +1,57 @@
 <template>
-  <view class="contract-mask" v-if="visible" @tap.stop>
+  <view class="contract-mask" v-if="visible" @tap.stop="preview && $emit('cancel')">
     <view class="contract-dialog">
-      <view class="dialog-title">白酒购销合同</view>
+      <view class="dialog-title">禹泽坛装白酒电子购销合同</view>
 
       <scroll-view class="contract-body" scroll-y>
-        <view class="contract-info">
-          <view class="info-line">
-            <text class="info-key">合同编码</text>
-            <text class="info-val">{{ contractNo }}</text>
-          </view>
-          <view class="info-line">
-            <text class="info-key">标的</text>
-            <text class="info-val">100 斤坛装白酒</text>
-          </view>
-          <view class="info-line">
-            <text class="info-key">金额</text>
-            <text class="info-val">¥{{ priceYuan }}</text>
-          </view>
-        </view>
-
         <view class="contract-text">
-          <text class="text-title">一、标的物</text>
-          <text class="text-p">甲方（卖方）将其合法持有的、合同编码为 {{ contractNo }} 的 100 斤坛装白酒转让给乙方（买方）。</text>
+          <text class="text-p">合同编号：{{ contractNo || '__________' }}（小程序自动生成唯一编号）</text>
 
-          <text class="text-title">二、价款与支付</text>
-          <text class="text-p">本合同标的物总价款为人民币 {{ priceYuan }} 元整，乙方通过平台收款码完成支付。</text>
+          <text class="text-title">出卖人（甲方，六星店长）</text>
+          <text class="text-p">姓名：{{ sellerName || '__________' }}　　小程序ID：{{ sellerId || '__________' }}</text>
 
-          <text class="text-title">三、权属转移</text>
-          <text class="text-p">乙方支付成功后，标的物所有权及对应合同编码自动转移至乙方名下。</text>
+          <text class="text-title">买受人（乙方）</text>
+          <text class="text-p">姓名：{{ buyerName || '__________' }}　　小程序ID：{{ buyerId || '__________' }}</text>
 
-          <text class="text-title">四、提货与藏酒</text>
-          <text class="text-p">乙方支付后可以选择立即提货（合同编码作废）或藏酒（进入藏酒明细表，可排队转售）。</text>
+          <text class="text-p">鉴于：甲方在禹泽数字科技小程序白酒专卖专区挂牌出售100斤坛装白酒，乙方自愿购买，双方达成如下协议：</text>
 
-          <text class="text-title">五、风险提示</text>
-          <text class="text-p">白酒交易存在市场风险，平台仅提供撮合服务，不对价格波动承担责任。</text>
+          <text class="text-p">1. 标的物：100斤坛装白酒，酒价款{{ priceText }}元（不含酒坛器皿、物流包装费），合同编号为本酒坛唯一权属标识。</text>
+
+          <text class="text-p">2. 价款支付：乙方选择 □现金支付 / □余额支付 / □优惠券抵扣。支付完成，小程序内本合同编号权属转移至乙方名下。</text>
+
+          <text class="text-p">3. 实物交付：权属过户完成后，甲乙双方自行约定提货、仓储、物流事宜，平台仅负责线上权属登记，不负责实物交付。</text>
+
+          <text class="text-p">4. 酒品质量：甲方承诺酒品来源合法，品质符合约定。</text>
+
+          <text class="text-p">5. 权属约定：本合同编号仅代表小程序内酒品权属登记，实物所有权以实物交接为准。</text>
+
+          <text class="text-p">6. 禁止约定：本合同不代表金融资产交易，不得炒作本酒坛编号。</text>
+
+          <text class="text-p">7. 争议解决：协商不成，提交甲方所在地人民法院。</text>
+
+          <view class="sign-block">
+            <text class="text-p">甲方签字：{{ sellerName || '__________' }}（电子确认）</text>
+            <text class="text-p">乙方签字：{{ buyerName || '__________' }}（电子确认）</text>
+            <text class="text-p">签订日期：{{ signDate }}</text>
+          </view>
+
+          <text class="text-note">备注：小程序内存储电子版本，线下可按需打印。</text>
         </view>
       </scroll-view>
 
-      <view class="agree-row" @tap="agreed = !agreed">
+      <view v-if="!preview" class="agree-row" @tap="agreed = !agreed">
         <view class="checkbox" :class="{ checked: agreed }">
           <text v-if="agreed" class="check-icon">✓</text>
         </view>
         <text class="agree-text">我已阅读并同意以上合同条款</text>
       </view>
 
-      <view class="dialog-actions">
+      <!-- 预览模式：只读，仅提供关闭 -->
+      <view v-if="preview" class="dialog-actions">
+        <view class="btn confirm" @tap="$emit('cancel')">我已阅读，关闭</view>
+      </view>
+
+      <view v-else class="dialog-actions">
         <view class="btn cancel" @tap="$emit('cancel')">取消</view>
         <view
           class="btn confirm"
@@ -64,14 +71,33 @@ import { ref, computed } from 'vue'
 const props = defineProps({
   visible: Boolean,
   contractNo: String,
-  priceFen: { type: Number, default: 300000 }
+  priceFen: { type: Number, default: 300000 },
+  // 预览模式：只读展示合同正文，不显示勾选与「确认签署」
+  preview: { type: Boolean, default: false },
+  // 合同双方（不传则显示下划线占位）
+  sellerName: { type: String, default: '' },
+  sellerId: { type: [String, Number], default: '' },
+  buyerName: { type: String, default: '' },
+  buyerId: { type: [String, Number], default: '' }
 })
 const emit = defineEmits(['confirm', 'cancel'])
 
 const agreed = ref(false)
 const signing = ref(false)
 
-const priceYuan = computed(() => (Number(props.priceFen || 0) / 100).toFixed(2))
+/** 酒价款：300000 分 → "3000"（去掉无意义的小数零） */
+const priceText = computed(() => {
+  const yuan = Number(props.priceFen || 0) / 100
+  return Number.isInteger(yuan) ? String(yuan) : yuan.toFixed(2)
+})
+
+/** 签订日期：YYYY年MM月DD日 */
+const signDate = computed(() => {
+  const d = new Date()
+  const mm = String(d.getMonth() + 1).padStart(2, '0')
+  const dd = String(d.getDate()).padStart(2, '0')
+  return `${d.getFullYear()}年${mm}月${dd}日`
+})
 
 const onConfirm = () => {
   if (!agreed.value || signing.value) return
@@ -114,19 +140,6 @@ const onConfirm = () => {
   padding: 24rpx 32rpx;
   max-height: 52vh;
 }
-.contract-info {
-  background: #fff8e6;
-  border-radius: 12rpx;
-  padding: 20rpx;
-  margin-bottom: 24rpx;
-}
-.info-line {
-  display: flex;
-  justify-content: space-between;
-  padding: 8rpx 0;
-}
-.info-key { font-size: 26rpx; color: #8a6d1f; }
-.info-val { font-size: 26rpx; color: #333; font-weight: 500; }
 
 .text-title {
   display: block;
@@ -140,6 +153,19 @@ const onConfirm = () => {
   font-size: 24rpx;
   color: #666;
   line-height: 1.7;
+  margin-bottom: 12rpx;
+}
+.sign-block {
+  margin-top: 24rpx;
+  padding-top: 16rpx;
+  border-top: 1rpx dashed #e5e5e5;
+}
+.text-note {
+  display: block;
+  margin-top: 16rpx;
+  font-size: 22rpx;
+  color: #999;
+  line-height: 1.6;
 }
 
 .agree-row {

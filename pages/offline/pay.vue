@@ -87,8 +87,8 @@
           </view>
         </view>
 
-        <!-- 积分抵扣 -->
-        <view class="points-section" v-if="!disablePoints">
+        <!-- 积分抵扣（白酒专区单不支持积分） -->
+        <view class="points-section" v-if="!disablePoints && !isWineOrder">
           <view class="section-header">
             <text class="section-title">积分抵扣</text>
             <text class="available-points">可用 {{ formatCount(memberPoints) }} 分</text>
@@ -105,8 +105,8 @@
           </view>
         </view>
 
-        <!-- 咯哒券抵扣 -->
-        <view class="points-section" v-if="godaCouponAllowed && godaBalance > 0">
+        <!-- 咯哒券抵扣（1 张 = 1 元；白酒专区单不可用，见 isWineOrder） -->
+        <view class="points-section" v-if="!isWineOrder && godaBalance > 0">
           <view class="section-header">
             <text class="section-title">咯哒券</text>
             <text class="available-points">可用 {{ formatCount(godaBalance) }} 张</text>
@@ -135,7 +135,7 @@
               class="delivery-way-option"
               :class="{ 
                 active: selectedMethod === method.id,
-                disabled: method.id === 3 && merchantBalance < actualPayAmount
+                disabled: method.id === 3 && merchantBalance <= 0
               }"
               @tap="selectMethod(method.id)"
             >
@@ -146,6 +146,43 @@
               </view>
               <text class="delivery-way-radio">{{ selectedMethod === method.id ? '●' : '○' }}</text>
             </view>
+          </view>
+        </view>
+
+        <!-- 商家余额抵扣：滑块 + 直接输入，均以 0.01 元为最小单位；不足部分微信补差 -->
+        <view v-if="selectedMethod === 3" class="points-section">
+          <view class="section-header">
+            <text class="section-title">余额抵扣</text>
+            <text class="available-points">可用 ¥{{ formatAmount(merchantBalance) }}</text>
+          </view>
+          <view class="coupon-slider-row">
+            <text class="slider-label">使用余额：¥{{ formatAmount(balanceYuan) }}</text>
+            <input
+              class="points-input"
+              type="digit"
+              :value="balanceInput"
+              placeholder="最低 0.01 元"
+              @input="onBalanceInput"
+              @blur="onBalanceBlur"
+            />
+          </view>
+          <!-- 滑块以「分」为单位：min/max/step 都是分，精度 0.01 元 -->
+          <slider
+            class="coupon-slider"
+            :min="0"
+            :max="balanceMaxFen"
+            :step="1"
+            :value="balanceFen"
+            activeColor="#d4a24c"
+            block-size="20"
+            @changing="onBalanceSlide"
+            @change="onBalanceSlide"
+          />
+          <view class="balance-split">
+            <text class="split-text">
+              余额支付 ¥{{ formatAmount(balanceYuan) }}
+              <text v-if="wechatYuan > 0">，微信补差 ¥{{ formatAmount(wechatYuan) }}</text>
+            </text>
           </view>
         </view>
 
@@ -167,8 +204,16 @@
             <text class="detail-label">咯哒券抵扣</text>
             <text class="detail-value">-¥{{ formatAmount(godaDiscount) }}</text>
           </view>
+          <view v-if="selectedMethod === 3 && balanceYuan > 0" class="detail-row">
+            <text class="detail-label">其中商家余额</text>
+            <text class="detail-value">¥{{ formatAmount(balanceYuan) }}</text>
+          </view>
+          <view v-if="selectedMethod === 3 && balanceYuan > 0" class="detail-row">
+            <text class="detail-label">微信需支付</text>
+            <text class="detail-value">¥{{ formatAmount(wechatYuan) }}</text>
+          </view>
           <view class="detail-row total">
-            <text class="detail-label">实际支付</text>
+            <text class="detail-label">应付合计</text>
             <text class="detail-value">¥{{ formatAmount(actualPayAmount) }}</text>
           </view>
           <view v-if="orderEarnPoints > 0" class="earn-points-row">
@@ -235,9 +280,8 @@
         </view>
 
         <view class="result-actions">
-          <button v-if="paymentSuccess" class="result-btn primary" @tap="goToOrders">查看订单</button>
-          <button v-else class="result-btn primary" @tap="hidePaymentResult">重新支付</button>
-          <button class="result-btn secondary" @tap="goHome">返回首页</button>
+          <button v-if="!paymentSuccess" class="result-btn primary" @tap="hidePaymentResult">重新支付</button>
+          <button class="result-btn primary" @tap="goHome">返回首页</button>
         </view>
       </view>
     </view>
@@ -254,6 +298,10 @@
       :visible="showContractDialog"
       :contract-no="wineContractNo"
       :price-fen="winePriceFen"
+      :seller-name="contractParties.sellerName"
+      :seller-id="contractParties.sellerId"
+      :buyer-name="contractParties.buyerName"
+      :buyer-id="contractParties.buyerId"
       @confirm="onContractConfirm"
       @cancel="showContractDialog = false"
     />
@@ -300,14 +348,73 @@ const loadingCoupons = ref(false)    // 优惠券加载状态
 const disablePoints = ref(false)
 const memberPoints = ref(0)      // user_assets.member_points
 const godaBalance = ref(0)       // user_assets.goda_coupon_balance
-const godaCouponAllowed = ref(false)
-const merchantBalance = ref(0)   // user_assets.merchant_balance
+const merchantBalance = ref(0)   // user_assets.merchant_balance（元）
+
+// ===== 三重混合支付：本次使用的商家余额（以「分」为内部单位，精度 0.01 元）=====
+const balanceFen = ref(0)
+const balanceInput = ref('')
+
+/** 余额可抵扣上限（分）= min(余额, 本次应付) */
+const balanceMaxFen = computed(() => {
+  const balFen = Math.max(0, Math.round(Number(merchantBalance.value || 0) * 100))
+  const payFen = Math.max(0, Math.round(Number(actualPayAmount.value || 0) * 100))
+  return Math.min(balFen, payFen)
+})
+const balanceYuan = computed(() => balanceFen.value / 100)
+/** 微信还需付（元） */
+const wechatYuan = computed(() => {
+  const payFen = Math.max(0, Math.round(Number(actualPayAmount.value || 0) * 100))
+  return Math.max(0, payFen - balanceFen.value) / 100
+})
+const clampBalanceFen = (fen) =>
+  Math.max(0, Math.min(Math.round(Number(fen) || 0), balanceMaxFen.value))
+
+const applyBalanceFen = (fen, syncInput = true) => {
+  balanceFen.value = clampBalanceFen(fen)
+  if (syncInput) balanceInput.value = balanceFen.value > 0 ? (balanceFen.value / 100).toFixed(2) : ''
+}
+
+const onBalanceSlide = (e) => applyBalanceFen(e?.detail?.value)
+const onBalanceInput = (e) => {
+  const raw = String(e?.detail?.value ?? '').replace(/[^\d.]/g, '')
+  balanceInput.value = raw
+  const yuan = Number(raw)
+  if (!raw || !Number.isFinite(yuan)) { balanceFen.value = 0; return }
+  balanceFen.value = clampBalanceFen(Math.round(yuan * 100))
+}
+/** 失焦回写规范值（0.01 元精度、夹紧上限） */
+const onBalanceBlur = () => applyBalanceFen(balanceFen.value)
+
+/** 只刷新商家余额（不整页重载） */
+const refreshMerchantBalance = async () => {
+  try {
+    const { getFinanceBalance } = await import('@/api/finance.js')
+    const res = await getFinanceBalance()
+    const d = res?.data || res || {}
+    if (d.merchant_balance != null) {
+      merchantBalance.value = Number(d.merchant_balance)
+      applyBalanceFen(balanceFen.value)   // 余额变小则自动夹紧
+    }
+  } catch (e) {}
+}
+/** 绑定推荐人成功待提示：延后到 hideLoading 之后再弹，避免 toast 被收掉 */
+const bindSuccessPending = ref(false)
 // 白酒合同
 const isWineOrder = ref(false)
 const wineContractNo = ref('')
 const winePriceFen = ref(300000)
 const contractSignId = ref(null)
 const showContractDialog = ref(false)
+// 合同双方（甲方=卖家，乙方=当前登录用户）
+const contractParties = computed(() => {
+  const u = uni.getStorageSync('userInfo') || {}
+  return {
+    sellerName: orderData.value?.store_name || '',
+    sellerId: orderData.value?.merchant_id ?? '',
+    buyerName: u.nickname || u.nickName || u.name || '',
+    buyerId: u.user_id ?? u.id ?? u.userId ?? ''
+  }
+})
 // 白酒支付后二选一
 const postPayChosen = ref(false)
 const postPayResultText = ref('')
@@ -479,9 +586,11 @@ const paymentMethods = computed(() => [
   {
     id: 3,
     name: '商家余额',
-    desc: merchantBalance.value > 0
-      ? `可用 ¥${formatAmount(merchantBalance.value)}`
-      : '余额不足',
+    desc: merchantBalance.value <= 0
+      ? '余额不足'
+      : (merchantBalance.value >= actualPayAmount.value
+          ? `可用 ¥${formatAmount(merchantBalance.value)}`
+          : `可用 ¥${formatAmount(merchantBalance.value)}，不足部分微信补`),
     iconClass: 'icon-qianbao'
   }
 ])
@@ -606,15 +715,28 @@ watch(availableCount, (newCount) => {
     selectedCouponCount.value = newCount
   }
 }, { immediate: true })
+
+// 券/积分/咯哒券变化会改变应付金额：余额使用量随之夹紧，避免超过应付
+watch(actualPayAmount, () => {
+  if (selectedMethod.value === 3) applyBalanceFen(balanceFen.value)
+})
 /**
  * 选择支付方式
  */
 const selectMethod = (methodId) => {
-  if (methodId === 3 && merchantBalance.value < actualPayAmount.value) {
-    uni.showToast({ title: '余额不足以支付本单', icon: 'none' })
+  if (methodId === 3) {
+    if (Number(merchantBalance.value || 0) <= 0) {
+      uni.showToast({ title: '商家余额不足', icon: 'none' })
+      return
+    }
+    selectedMethod.value = 3
+    // 默认尽量用余额（余额够 = 原有「余额支付」体验；不够 = 自动混合）
+    applyBalanceFen(balanceFen.value > 0 ? balanceFen.value : balanceMaxFen.value)
     return
   }
   selectedMethod.value = methodId
+  balanceFen.value = 0
+  balanceInput.value = ''
 }
 
 /**
@@ -720,9 +842,14 @@ const loadOrder = async () => {
     memberPoints.value = Number(ua.member_points || 0)
     godaBalance.value = Number(ua.goda_coupon_balance || 0)
     merchantBalance.value = Number(ua.merchant_balance || 0)
-    godaCouponAllowed.value = !!order?.goda_coupon_allowed
     // 白酒合同：订单详情若已带 contract_sign_id，重复进入不再签约
     isWineOrder.value = !!order?.is_wine_order
+    // 白酒专区单：只接受 现金（微信）/ 商家余额 / 优惠券，禁用积分与咯哒券
+    if (isWineOrder.value) {
+      disablePoints.value = true
+      pointsToUse.value = 0
+      pointsInput.value = ''
+    }
     wineContractNo.value = order?.contract_no || ''
     winePriceFen.value = Math.round(Number(order?.amount ?? order?.total_amount ?? 0) * 100) || 300000
     contractSignId.value = order?.contract_sign_id || null
@@ -733,7 +860,10 @@ const loadOrder = async () => {
         ? '已选择提货，合同编码已作废'
         : '已保持藏酒状态，可在「藏酒排队」查看'
     }
-    if (!godaCouponAllowed.value) {
+    // 咯哒券：白酒专区单不可用（口径 B —— 券只能买普通商品区的商品）
+    // 注意：后端 goda_coupon_allowed 当前为 is_wine_order，与口径相反，暂不可信，
+    // 前端以 is_wine_order 为准；后端待办见《禹泽后端待办与注意事项》。
+    if (isWineOrder.value) {
       godaToUse.value = 0
       godaInput.value = ''
     }
@@ -865,9 +995,15 @@ const handlePayment = async () => {
     const orderNumber = orderData.value.order_no || orderData.value.orderNo || orderNo.value
     const couponIds = selectedCouponIds.value.length ? selectedCouponIds.value : null
 	const pts = !disablePoints.value && pointsToUse.value > 0 ? String(pointsToUse.value) : null
-	const godaCoupons = godaToUse.value > 0 ? String(godaToUse.value) : null
+	const godaCoupons = !isWineOrder.value && godaToUse.value > 0 ? String(godaToUse.value) : null
 
-    if (selectedMethod.value === 1) {
+    const payFenTotal = Math.max(0, Math.round(Number(amount) * 100))
+    const balanceFenToUse = selectedMethod.value === 3 ? clampBalanceFen(balanceFen.value) : 0
+    const useMixed = selectedMethod.value === 3 && payFenTotal > 0 && balanceFenToUse > 0 && balanceFenToUse < payFenTotal
+    const usePureBalance = selectedMethod.value === 3 && (payFenTotal <= 0 || balanceFenToUse >= payFenTotal)
+    const useWechatFallback = selectedMethod.value === 3 && payFenTotal > 0 && balanceFenToUse <= 0
+
+    if (selectedMethod.value === 1 || useMixed || useWechatFallback) {
       // 微信支付（统一下单）
       const { refreshUserInfo, getUserInfo } = await import('@/api/user.js')
       const parseMaybeJson = (v) => {
@@ -940,7 +1076,12 @@ const handlePayment = async () => {
       // 有应付金额但四舍五入为 0 分时，至少 1 分，避免后端不下发 total_fee 导致「调用支付JSAPI缺少参数：total_fee」
       if (yuan > 0 && totalFeeFen < 1) totalFeeFen = 1
 
-      const res = await offlinePayUnified(orderNumber, couponIds, openid, userId, totalFeeFen, pts, godaCoupons, 'wechat', contractSignId.value)
+      const res = await offlinePayUnified(
+        orderNumber, couponIds, openid, userId, totalFeeFen, pts, godaCoupons,
+        useMixed ? 'mixed' : 'wechat',
+        contractSignId.value,
+        useMixed ? balanceFenToUse : null
+      )
 
 
       const payParamsRaw = pickWechatPayParamsFromUnifiedResponse(res)
@@ -992,15 +1133,21 @@ const handlePayment = async () => {
               } else {
                 console.error('[线下支付] 微信支付失败:', err)
               }
-              const friendlyMsg = p.userCancelled ? '用户已取消支付' : p.userHint
+              const friendlyMsg = p.userCancelled
+                ? (useMixed ? '已取消支付，余额部分将稍后退回' : '用户已取消支付')
+                : p.userHint
               const e = new Error(friendlyMsg)
               e._userCancelledPayment = p.userCancelled
+              e._mixedPay = useMixed
               e._legacyTotalFeeMsg = p.legacyTotalFeeMsg
+              if (useMixed) {
+                setTimeout(() => { refreshMerchantBalance() }, 2000)
+              }
               reject(e)
             })
         })
       }
-    } else if (selectedMethod.value === 3) {
+    } else if (usePureBalance) {
       // 余额支付：后端直接扣款结算，不需要调起微信
       const userInfo = uni.getStorageSync('userInfo') || {}
       const userId = userInfo.user_id ?? userInfo.id ?? userInfo.userId ?? userInfo.uid ?? null
@@ -1008,7 +1155,7 @@ const handlePayment = async () => {
       let totalFeeFen = Math.round(yuan * 100)
       if (yuan > 0 && totalFeeFen < 1) totalFeeFen = 1
       const res = await offlinePayUnified(
-        orderNumber, couponIds, null, userId, totalFeeFen, pts, godaCoupons, 'balance', contractSignId.value
+        orderNumber, couponIds, null, userId, totalFeeFen, pts, godaCoupons, 'balance', contractSignId.value, null
       )
       // 后端返回 need_wechat_pay: false 代表已结算完成
       if (res?.data?.need_wechat_pay === false || res?.data?.paid_immediately === true) {
@@ -1032,7 +1179,7 @@ const handlePayment = async () => {
     const msg = error?.message || ''
     if (error?._userCancelledPayment || parseWechatPaymentFail(error).userCancelled) {
       console.log('[线下支付] 已取消支付，不展示失败页:', msg)
-      uni.showToast({ title: '已取消支付', icon: 'none' })
+      uni.showToast({ title: error?._mixedPay ? '已取消支付，余额部分将稍后退回' : '已取消支付', icon: 'none' })
     } else {
       console.error('[线下支付] 支付失败:', error)
       paymentSuccess.value = false
@@ -1042,6 +1189,15 @@ const handlePayment = async () => {
   } finally {
     paying.value = false
     uni.hideLoading()
+    // 绑定成功的提示必须等 hideLoading 之后再弹，否则会被一起收掉
+    if (bindSuccessPending.value) {
+      bindSuccessPending.value = false
+      uni.showToast({
+        title: '推荐人绑定成功',
+        icon: 'success',
+        duration: 2000
+      })
+    }
   }
 }
 
@@ -1099,11 +1255,19 @@ const bindToMerchantIfOffline = async () => {
       return
     }
     const payload = { mobile: buyerMobile, referrer_id: referrerUserId }
-    console.log('[线下支付绑定] 调用 bindReferrer(mobile+referrer_mobile)', payload)
-    await bindReferrer(payload)
-    console.log('[线下支付绑定] ✅ 绑定成功（mobile+referrer_mobile）', payload)
+    console.log('[线下支付绑定] 调用 bindReferrer', payload)
+    // silent: 400（已有推荐人/不能绑下级）、404（用户不存在）属预期业务态，不弹全局 toast
+    await bindReferrer(payload, { silent: true })
+    console.log('[线下支付绑定] ✅ 绑定成功', payload)
+    bindSuccessPending.value = true
   } catch (e) {
-    console.error('[线下支付绑定] ❌ 绑定流程异常（不影响支付）', e)
+    // 400/404 静默：属预期业务态（多数是用户已有推荐人），不提示、不影响支付
+    const statusCode = Number(e?.statusCode || e?.code || 0)
+    if (statusCode === 400 || statusCode === 404) {
+      console.log(`[线下支付绑定] ${statusCode} 属预期业务态，静默处理`, e?.message || '')
+    } else {
+      console.error('[线下支付绑定] ❌ 绑定流程异常（不影响支付）', e)
+    }
   }
 }
 
@@ -1131,16 +1295,25 @@ const handleReferralCode = async () => {
     }
 
     console.log('[线下支付] 尝试绑定推荐人:', { mobile, referrer_code: pending.referralCode })
-    
+
+    // silent: 400/404 属预期业务态，不弹全局 toast
     await bindReferrer({
       mobile: mobile,
       referrer_code: pending.referralCode
-    })
-    
+    }, { silent: true })
+
     console.log('[线下支付] 绑定推荐人成功')
     clearPendingReferrer()
+    bindSuccessPending.value = true
   } catch (error) {
-    console.error('[线下支付] 绑定推荐人失败:', error)
+    // 400/404 静默：属预期业务态，不提示、不影响支付
+    const statusCode = Number(error?.statusCode || error?.code || 0)
+    if (statusCode === 400 || statusCode === 404) {
+      console.log(`[线下支付] 绑定推荐人 ${statusCode} 属预期业务态，静默处理`, error?.message || '')
+      clearPendingReferrer()
+    } else {
+      console.error('[线下支付] 绑定推荐人失败:', error)
+    }
   }
 }
 
@@ -1165,13 +1338,6 @@ const copyOrderNo = () => {
 /** 关闭支付结果弹窗 */
 const hidePaymentResult = () => {
   showPaymentResult.value = false
-}
-
-/** 查看订单（支付成功） */
-const goToOrders = () => {
-  showPaymentResult.value = false
-  uni.switchTab({ url: '/pages/user/user' })
-  setTimeout(() => { uni.navigateTo({ url: '/subPackages/page2/pages/order/list' }) }, 100)
 }
 
 /** 返回首页 */
@@ -1269,6 +1435,11 @@ onLoad((options) => {
 onShow(() => {
   const token = uni.getStorageSync('token')
   if (!token) return
+  // 混合支付是「余额预扣、微信后付」，取消后退回有延迟：只刷新余额，不整页重载
+  if (orderNo.value && selectedMethod.value === 3) {
+    refreshMerchantBalance()
+    return
+  }
   if (orderNo.value) return
   const opts = getPageOptions()
   const parsed = parseOrderNoFromOptions(opts)
@@ -1852,8 +2023,8 @@ onMounted(() => {
 .result-icon.failed { color: #ee0a24; }
 .result-title { font-size: 34rpx; font-weight: 600; color: #333; display: block; margin-bottom: 16rpx; }
 .result-desc { font-size: 28rpx; color: #666; display: block; margin-bottom: 40rpx; }
-.result-actions { display: flex; flex-direction: column; gap: 20rpx; }
-.result-btn { padding: 24rpx; border-radius: 12rpx; font-size: 30rpx; }
+.result-actions { display: flex; flex-direction: row; gap: 20rpx; }
+.result-btn { flex: 1; padding: 24rpx; border-radius: 12rpx; font-size: 30rpx; }
 .result-btn.primary { background: #07c160; color: #fff; border: none; }
 .result-btn.secondary { background: #f5f5f5; color: #333; border: none; }
 
@@ -1920,6 +2091,13 @@ onMounted(() => {
 }
 .coupon-slider {
   flex: 1;
+}
+.balance-split {
+  padding: 8rpx 0 4rpx;
+}
+.split-text {
+  font-size: 22rpx;
+  color: #999;
 }
 .auto-coupon-info {
   background: #fff3e0;

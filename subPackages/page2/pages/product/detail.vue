@@ -300,7 +300,7 @@
 	<view v-if="product.is_wine_product" id="wine-jars-anchor" class="wine-jars-section">
 		<view class="section-header">
 			<text class="section-title">本商品在售 {{ wineJarsTotal }} 坛</text>
-			<text class="section-hint">扫码购买指定的那一坛</text>
+			<text class="section-hint">一手优先，藏酒按排队顺序；扫码购买指定的那一坛</text>
 		</view>
 
 		<view v-if="wineJarsLoading" class="jars-loading">
@@ -319,6 +319,8 @@
 				:class="{ disabled: !jar.can_buy }"
 				@tap="showJarQrcode(jar)"
 			>
+				<!-- 藏酒坛角标（ownership_version >= 2，原「转售」口径） -->
+				<text v-if="Number(jar.ownership_version || 1) >= 2" class="jar-tag resale">藏酒</text>
 				<text class="jar-no">{{ jar.contract_no }}</text>
 				<text class="jar-price">¥{{ (jar.wine_price_fen / 100).toFixed(2) }}</text>
 				<text class="jar-owner">{{ jar.owner_name || '匿名' }}</text>
@@ -348,7 +350,7 @@
 			</view>
 		</view>
 		<view class="purchase-actions">
-			<template v-if="!product.is_wine_product">
+			<template v-if="!isOnlinePurchaseDisabled">
 				<button class="action-btn add-cart" :disabled="isAddingToCart" @tap="addToCart">
 					{{ isAddingToCart ? '处理中...' : '加入购物车' }}
 				</button>
@@ -356,8 +358,11 @@
 					立即购买
 				</button>
 			</template>
-			<view v-else class="action-btn wine-guide" @tap="scrollToJars">
+			<view v-else-if="product.is_wine_product" class="action-btn wine-guide" @tap="scrollToJars">
 				请在上方选择酒坛扫码购买
+			</view>
+			<view v-else class="action-btn wine-guide">
+				该商品不支持线上直接下单
 			</view>
 		</view>
 	</view>
@@ -582,6 +587,13 @@ const wineJars = ref([])
 const wineJarsLoading = ref(false)
 const wineJarsTotal = ref(0)
 const scrollIntoId = ref('')
+
+// 后端禁线上直接下单（酒类 online_order_disabled=1 或 is_wine_product=1）
+const isOnlinePurchaseDisabled = computed(() => {
+	const p = product.value || {}
+	const flagOn = (v) => v === true || v === 1 || v === '1'
+	return flagOn(p.online_order_disabled) || flagOn(p.is_wine_product)
+})
 
 /** 底部引导：滚动到在售酒坛列表 */
 const scrollToJars = () => {
@@ -1042,6 +1054,16 @@ const addToCart = async () => {
 	// 未登录：弹窗让用户自主选择是否登录
 	if (!requireLogin('加入购物车')) return
 
+	// 禁线上直接下单（酒类 / online_order_disabled）不允许加购
+	if (isOnlinePurchaseDisabled.value) {
+		uni.showToast({
+			title: product.value.is_wine_product ? '请在上方选择要购买的酒坛并扫码' : '该商品不支持线上直接下单',
+			icon: 'none',
+			duration: 2500
+		})
+		return
+	}
+
 	// 防止重复点击
 	if (isAddingToCart.value) {
 		console.log('[加入购物车] 正在处理中，忽略重复点击')
@@ -1225,10 +1247,10 @@ const buyNow = async () => {
 	// 1. 基础验证：未登录时弹窗让用户自主选择是否登录
 	if (!requireLogin('购买')) return
 
-	// 白酒商品必须扫码购买
-	if (product.value.is_wine_product) {
+	// 白酒商品必须扫码购买；其他被标记禁线上单的商品也不允许直接下单
+	if (isOnlinePurchaseDisabled.value) {
 		uni.showToast({
-			title: '请在上方选择要购买的酒坛并扫码',
+			title: product.value.is_wine_product ? '请在上方选择要购买的酒坛并扫码' : '该商品不支持线上直接下单',
 			icon: 'none',
 			duration: 2500
 		})
@@ -1822,7 +1844,8 @@ const loadProductDetail = async (id) => {
 				merchant_qrcode: productData.merchant_qrcode || null,
 				merchant_pay_url: productData.merchant_pay_url || '',
 				contract_no: productData.contract_no || '',
-				is_wine_product: !!productData.is_wine_product
+				is_wine_product: !!productData.is_wine_product,
+				online_order_disabled: !!(productData.online_order_disabled === 1 || productData.online_order_disabled === true || productData.online_order_disabled === '1')
 			}
 			
 			// 白酒商品加载在售酒坛
@@ -3029,8 +3052,9 @@ onMounted(() => {
 }
 
 .jar-card {
+	position: relative;
 	width: calc(33.33% - 11rpx);
-	padding: 20rpx 12rpx;
+	padding: 20rpx 12rpx 28rpx;
 	background: #fff8e6;
 	border: 2rpx solid #f0d9a8;
 	border-radius: 12rpx;
@@ -3039,6 +3063,22 @@ onMounted(() => {
 	align-items: center;
 	gap: 8rpx;
 	box-sizing: border-box;
+}
+
+/* 转售坛角标：右下角，避免遮挡合同编码 */
+.jar-tag {
+	position: absolute;
+	right: 0;
+	bottom: 0;
+	padding: 2rpx 10rpx;
+	font-size: 18rpx;
+	line-height: 1.5;
+	border-radius: 10rpx 0 10rpx 0;
+}
+
+.jar-tag.resale {
+	background: #e8f4ff;
+	color: #3d6bff;
 }
 
 .jar-card.disabled {

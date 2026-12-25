@@ -103,6 +103,32 @@
             </view>
           </view>
         </view>
+        <view class="form-card">
+          <view class="section-label">本人银行卡</view>
+          <view class="form-item">
+            <text class="form-label">开户银行</text>
+            <input class="form-input" v-model="form.bank_name" placeholder="请输入开户银行名称" placeholder-class="placeholder" />
+          </view>
+          <view class="form-item">
+            <text class="form-label">银行卡号</text>
+            <input class="form-input" v-model="form.bank_account" placeholder="请输入本人银行卡号" placeholder-class="placeholder" type="number" />
+          </view>
+        </view>
+        <view class="upload-card">
+          <text class="upload-title">银行卡照片 <text class="required">*</text></text>
+          <text class="upload-hint">上传本人储蓄卡正面照片</text>
+          <view class="upload-row">
+            <view class="upload-box has-img" v-if="form.bankCard">
+              <image class="upload-img" :src="form.bankCard" mode="aspectFit" @tap="previewImage([form.bankCard])" />
+              <view class="upload-remove" @tap.stop="form.bankCard = ''">
+                <text class="iconfont icon-shanchu"></text>
+              </view>
+            </view>
+            <view class="upload-box" v-else @tap="pickImage('bank_card')">
+              <text class="upload-plus">+</text>
+            </view>
+          </view>
+        </view>
       </view>
 
       <!-- 企业认证 -->
@@ -427,7 +453,8 @@ const FIELD_TO_MEDIA_TYPE = {
   legalBack: 'id_card_back',
   agentAuth: 'authorization_letter',
   storeEntrance: 'store_entrance',
-  goodsDisplay: 'goods_display'
+  goodsDisplay: 'goods_display',
+  bankCard: 'bank_card'
 }
 
 const step = ref(0)
@@ -465,6 +492,7 @@ const form = reactive({
   legalBackList: [],
   bank_name: '',
   bank_account: '',
+  bankCard: '',
   // 经办人
   agent_name: '',
   agent_id: '',
@@ -484,10 +512,13 @@ function _mapDraftToForm(rec) {
   try {
     const s = rec.subject_info || {}
     const b = rec.bank_account_info || {}
-    // map common fields if present
+    const lic = s.business_license_info || {}
+    // map common fields if present（兼容旧扁平字段与微信 business_license_info 结构）
     if (s.name) form.name = s.name
     if (s.id_number) form.id = s.id_number
-    if (s.company_name) form.company_name = s.company_name
+    const companyName = s.company_name || lic.merchant_name || ''
+    if (companyName) form.company_name = companyName
+    if (s.merchant_shortname) form.merchant_shortname = s.merchant_shortname
     const idCard = s.identity_info?.id_card_info || s.identity_info || {}
     if (idCard.id_card_name) {
       if (type.value === 'enterprise') form.legal_name = idCard.id_card_name
@@ -499,11 +530,14 @@ function _mapDraftToForm(rec) {
     }
     if (idCard.card_period_begin) form.id_card_period_begin = (idCard.card_period_begin === '9999-12-31' || idCard.card_period_begin === '长期') ? '长期' : idCard.card_period_begin
     if (idCard.card_period_end) form.id_card_period_end = (idCard.card_period_end === '9999-12-31' || idCard.card_period_end === '长期') ? '长期' : idCard.card_period_end
-    if (s.credit_code) form.credit_code = s.credit_code
-    if (s.register_address) form.register_address = s.register_address
+    const creditCode = s.credit_code || lic.license_number || ''
+    if (creditCode) form.credit_code = creditCode
+    const registerAddress = s.register_address || lic.company_address || ''
+    if (registerAddress) form.register_address = registerAddress
     if (s.business_category) form.business_category = s.business_category
-    if (b.number) form.bank_account = b.number
-    if (b.bank_name) form.bank_name = b.bank_name
+    if (!form.legal_name && lic.legal_person) form.legal_name = lic.legal_person
+    if (b.account_number || b.number) form.bank_account = b.account_number || b.number
+    if (b.bank_name || b.account_bank) form.bank_name = b.bank_name || b.account_bank
   } catch (e) { console.warn('map draft failed', e) }
 }
 
@@ -578,6 +612,9 @@ function saveFormToStorage(t) {
       payload.mobile_phone = form.mobile_phone
       payload.contact_email = form.contact_email
       payload.merchant_shortname = form.merchant_shortname
+      payload.bank_name = form.bank_name
+      payload.bank_account = form.bank_account
+      payload.bankCard = form.bankCard
     } else {
       payload.company_name = form.company_name
       payload.credit_code = form.credit_code
@@ -591,6 +628,8 @@ function saveFormToStorage(t) {
       payload.legalBackList = form.legalBackList || []
       payload.bank_name = form.bank_name
       payload.bank_account = form.bank_account
+      payload.storeEntrance = form.storeEntrance
+      payload.goodsDisplay = form.goodsDisplay
       payload.agent_name = form.agent_name
       payload.agent_id = form.agent_id
       payload.legal_name = form.legal_name
@@ -738,10 +777,14 @@ function chooseRole(role) {
   try { saveFormToStorage() } catch (e) {}
 }
 
-// 门头照 / 货品展示图上传（复用 uploadImg 的 media_type 映射）
+// 门头照 / 货品展示图 / 银行卡照片上传（复用 uploadImg 的 media_type 映射）
 function pickImage(mediaType) {
-  const field = mediaType === 'store_entrance' ? 'storeEntrance' : 'goodsDisplay'
-  return uploadImg(field)
+  const fieldMap = {
+    store_entrance: 'storeEntrance',
+    goods_display: 'goodsDisplay',
+    bank_card: 'bankCard'
+  }
+  return uploadImg(fieldMap[mediaType] || 'goodsDisplay')
 }
 
 // 预览图片数组
@@ -793,6 +836,51 @@ async function startFace() {
   }
 }
 
+function _trimText(v) {
+  return String(v ?? '').trim()
+}
+
+// 统一银行账户结构：后端只认 BANK_ACCOUNT_TYPE_CORPORATE / BANK_ACCOUNT_TYPE_PERSONAL
+function buildBankAccountInfo() {
+  const isEnt = isEnterprise.value
+  const bankName = _trimText(form.bank_name)
+  return {
+    account_type: isEnt ? 'BANK_ACCOUNT_TYPE_CORPORATE' : 'BANK_ACCOUNT_TYPE_PERSONAL',
+    account_name: isEnt ? _trimText(form.company_name) : _trimText(form.name),
+    account_number: _trimText(form.bank_account),
+    account_bank: bankName,
+    bank_name: bankName,
+    bank_address_code: '100000'
+  }
+}
+
+// 基础主体结构：企业同时带微信要求的 business_license_info，旧的扁平字段保留兼容
+function buildBaseSubjectInfo() {
+  if (isEnterprise.value) {
+    const companyName = _trimText(form.company_name)
+    const creditCode = _trimText(form.credit_code)
+    const address = _trimText(form.register_address)
+    return {
+      company_name: companyName,
+      credit_code: creditCode,
+      register_address: address,
+      business_category: _trimText(form.business_category),
+      merchant_shortname: _trimText(form.merchant_shortname),
+      business_license_info: {
+        license_number: creditCode,
+        merchant_name: companyName,
+        legal_person: _trimText(form.legal_name),
+        company_address: address
+      }
+    }
+  }
+  return {
+    name: _trimText(form.name),
+    id_number: _trimText(form.id),
+    merchant_shortname: _trimText(form.merchant_shortname)
+  }
+}
+
 async function submitCert() {
   // 切换到进件流程：将表单映射到草稿并提交为进件
   rejectReason.value = ''
@@ -815,6 +903,16 @@ async function submitCert() {
         submitting.value = false
         return
       }
+      if (!_trimText(form.bank_name) || !_trimText(form.bank_account)) {
+        uni.showToast({ title: '请填写开户银行和本人银行卡号', icon: 'none' })
+        submitting.value = false
+        return
+      }
+      if (!form.bankCard) {
+        uni.showToast({ title: '请上传本人银行卡照片', icon: 'none' })
+        submitting.value = false
+        return
+      }
     } else {
       if (!form.company_name || !form.credit_code) { uni.showToast({ title: '请填写企业名称与统一社会信用代码', icon: 'none' }); submitting.value = false; return }
       if (!(form.legal_name || '').trim() || !(form.legal_id || '').trim()) {
@@ -834,6 +932,17 @@ async function submitCert() {
         submitting.value = false
         return
       }
+      const hasLicense = (form.licenseList && form.licenseList.length) || form.license
+      if (!hasLicense) {
+        uni.showToast({ title: '请上传营业执照照片', icon: 'none' })
+        submitting.value = false
+        return
+      }
+      if (!_trimText(form.bank_name) || !_trimText(form.bank_account)) {
+        uni.showToast({ title: '请填写对公银行名称和对公账户', icon: 'none' })
+        submitting.value = false
+        return
+      }
       // 企业必传：门头照 + 货品展示图（indoor_pic / goods_display 二选一）
       if (!form.storeEntrance) {
         uni.showToast({ title: '请上传门头照', icon: 'none' })
@@ -847,20 +956,9 @@ async function submitCert() {
       }
     }
 
-    // build payload，identity_info 由上传后收集的 media_id 填充
-    const subject_info = isEnterprise.value ? {
-      company_name: form.company_name,
-      credit_code: form.credit_code,
-      register_address: form.register_address,
-      business_category: form.business_category
-    } : {
-      name: form.name,
-      id_number: form.id
-    }
-    const bank_account_info = {
-      bank_name: form.bank_name,
-      number: form.bank_account
-    }
+    // build payload，identity_info / business_license_info.license_copy 由上传后收集的 media_id 填充
+    const subject_info = buildBaseSubjectInfo()
+    const bank_account_info = buildBankAccountInfo()
 
     // 超级管理员姓名必填，提前校验
     const contactName = (isEnterprise.value ? (form.agent_name || form.company_name || '') : (form.name || '')).trim()
@@ -898,16 +996,16 @@ async function submitCert() {
 
     // 提交前上传所有材料到进件媒体库，并收集 identity_info 所需的 media_id
     const applymentId = currentApplyment.value.applyment_id ?? currentApplyment.value.id
-    const mediaIdMap = { id_card_front: '', id_card_back: '' }
+    const mediaIdMap = { id_card_front: '', id_card_back: '', business_license: '', bank_card: '' }
     if (applymentId) {
       const fields = ['idFrontList', 'idBackList', 'licenseList', 'legalFrontList', 'legalBackList']
-      const singleFields = ['idFront', 'idBack', 'license', 'legalFront', 'legalBack', 'agentAuth', 'storeEntrance', 'goodsDisplay']
+      const singleFields = ['idFront', 'idBack', 'license', 'legalFront', 'legalBack', 'agentAuth', 'storeEntrance', 'goodsDisplay', 'bankCard']
       const uploadOne = async (fp, mediaType) => {
         const path = typeof fp === 'string' ? fp : (fp?.path || fp?.url)
         if (!path) return null
         const res = await uploadMedia({ file: path, media_type: mediaType, applyment_id: applymentId })
         const mid = res?.media_id || res?.data?.media_id || (typeof res === 'string' ? res : null)
-        if (mid && (mediaType === 'id_card_front' || mediaType === 'id_card_back')) {
+        if (mid) {
           mediaIdMap[mediaType] = mid
         }
         return mid
@@ -932,13 +1030,20 @@ async function submitCert() {
         throw new Error(is401 ? '材料上传失败：服务器微信支付凭证未配置或已过期，请联系管理员' : '身份证人像面、国徽面等材料上传失败，请检查网络后重试')
       }
       // 若上传接口未返回 media_id，尝试从媒体列表按类型获取
-      if ((!mediaIdMap.id_card_front || !mediaIdMap.id_card_back) && applymentId) {
+      const needMediaFallback = !mediaIdMap.id_card_front || !mediaIdMap.id_card_back
+        || (isEnterprise.value && !mediaIdMap.business_license)
+        || (!isEnterprise.value && !mediaIdMap.bank_card)
+      if (needMediaFallback && applymentId) {
         try {
           const list = await listMedia({ applyment_id: applymentId })
-          const front = list.find(m => m.media_type === 'id_card_front' || (m.type && m.type === 'id_card_front'))
-          const back = list.find(m => m.media_type === 'id_card_back' || (m.type && m.type === 'id_card_back'))
-          if (front?.media_id && !mediaIdMap.id_card_front) mediaIdMap.id_card_front = front.media_id
-          if (back?.media_id && !mediaIdMap.id_card_back) mediaIdMap.id_card_back = back.media_id
+          const findMediaId = (type) => {
+            const hit = list.find(m => m.media_type === type || m.type === type)
+            return hit?.media_id || ''
+          }
+          if (!mediaIdMap.id_card_front) mediaIdMap.id_card_front = findMediaId('id_card_front')
+          if (!mediaIdMap.id_card_back) mediaIdMap.id_card_back = findMediaId('id_card_back')
+          if (isEnterprise.value && !mediaIdMap.business_license) mediaIdMap.business_license = findMediaId('business_license')
+          if (!isEnterprise.value && !mediaIdMap.bank_card) mediaIdMap.bank_card = findMediaId('bank_card')
         } catch (e) { console.warn('从媒体列表获取 media_id 失败', e) }
       }
     }
@@ -978,6 +1083,12 @@ async function submitCert() {
       }
     }
     if (subject_info) subject_info.identity_info = identity_info
+    if (isEnterprise.value) {
+      subject_info.business_license_info = {
+        ...(subject_info.business_license_info || {}),
+        license_copy: mediaIdMap.business_license || ''
+      }
+    }
 
     if (!idCardCopy || !idCardNational) {
       console.warn('[submitApplyment] identity_info 缺少 media_id，后端需从上传材料中填充 id_card_copy/id_card_national')
@@ -1048,45 +1159,16 @@ async function saveDraft() {
   // Only acknowledge completion after the server confirms every selected material.
   savingDraft.value = true
   try {
-    const subject_info = isEnterprise.value ? {
-      company_name: form.company_name,
-      credit_code: form.credit_code,
-      register_address: form.register_address,
-      business_category: form.business_category,
-      identity_info: {
-        id_holder_type: 'LEGAL',
-        id_doc_type: 'IDENTIFICATION_TYPE_IDCARD',
-        id_card_info: {
-          id_card_name: (form.legal_name || '').trim(),
-          id_card_number: (form.legal_id || '').trim().toUpperCase()
-        }
-      }
-    } : {
-      identity_info: {
-        id_holder_type: 'LEGAL',
-        id_doc_type: 'IDENTIFICATION_TYPE_IDCARD',
-        id_card_info: {
-          id_card_name: (form.name || '').trim(),
-          id_card_number: (form.id || '').trim().toUpperCase()
-        }
+    const subject_info = buildBaseSubjectInfo()
+    subject_info.identity_info = {
+      id_holder_type: 'LEGAL',
+      id_doc_type: 'IDENTIFICATION_TYPE_IDCARD',
+      id_card_info: {
+        id_card_name: (isEnterprise.value ? (form.legal_name || '') : (form.name || '')).trim(),
+        id_card_number: (isEnterprise.value ? (form.legal_id || '') : (form.id || '')).trim().toUpperCase()
       }
     }
-
-    const bank_account_info = isEnterprise.value ? {
-      account_type: 'ACCOUNT_TYPE_PUBLIC',
-      bank_name: form.bank_name || '',
-      account_number: form.bank_account || '',
-      account_name: isEnterprise.value ? form.company_name || '' : form.name || '',
-      account_bank: '',
-      bank_address_code: ''
-    } : {
-      account_type: 'ACCOUNT_TYPE_PRIVATE',
-      bank_name: form.bank_name || '',
-      account_number: form.bank_account || '',
-      account_name: form.name || '',
-      account_bank: '',
-      bank_address_code: ''
-    }
+    const bank_account_info = buildBankAccountInfo()
 
     const contact_info = isEnterprise.value ? {
       contact_name: (form.agent_name || form.company_name || '').trim(),
@@ -1115,7 +1197,7 @@ async function saveDraft() {
     const applymentId = rec.id || rec.applyment_id
     if (!applymentId) throw new Error('未获取服务端草稿编号')
     const fields = ['idFrontList', 'idBackList', 'licenseList', 'legalFrontList', 'legalBackList']
-    const singleFields = ['idFront', 'idBack', 'license', 'legalFront', 'legalBack', 'agentAuth']
+    const singleFields = ['idFront', 'idBack', 'license', 'legalFront', 'legalBack', 'agentAuth', 'storeEntrance', 'goodsDisplay', 'bankCard']
     for (const field of fields) {
       for (const file of (Array.isArray(form[field]) ? form[field] : [])) {
         await uploadMedia({ file, media_type: FIELD_TO_MEDIA_TYPE[field] || field, applyment_id: applymentId })

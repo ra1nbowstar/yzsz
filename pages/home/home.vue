@@ -765,7 +765,8 @@ const tryBindReferrerOnHome = async (retryCount = 0, maxRetries = 3) => {
 		console.log('📤 [首页推荐人绑定] 请求URL: POST /user/bind-referrer')
 		console.log('📤 [首页推荐人绑定] 请求时间:', new Date().toLocaleString())
 		
-		const result = await bindReferrer(params)
+		// silent: 400/404 属预期业务态（已有推荐人 / 推荐码无效），由本函数自行处理，不弹全局 toast
+		const result = await bindReferrer(params, { silent: true })
 		
 		console.log('📥 [首页推荐人绑定] 步骤6: 接收绑定响应')
 		console.log('📥 [首页推荐人绑定] 完整响应对象:', result)
@@ -804,113 +805,85 @@ const tryBindReferrerOnHome = async (retryCount = 0, maxRetries = 3) => {
 				console.log('✅ [首页推荐人绑定] 已清除 pendingReferrer')
 			}
 			
-			// 绑定成功，不显示提示（静默成功）
-			
+			// 绑定成功，给用户明确反馈
+			uni.showToast({
+				title: '推荐人绑定成功',
+				icon: 'success',
+				duration: 2000
+			})
+
 			console.log('✅ [首页推荐人绑定] ========== 绑定流程完成 ==========')
 		} else {
 			console.warn('⚠️ [首页推荐人绑定] ========== 绑定失败 ==========')
 			console.warn('⚠️ [首页推荐人绑定] 失败响应:', result)
-			console.warn('⚠️ [首页推荐人绑定] 失败原因分析:', {
-				响应码: result?.code || result?.statusCode,
-				响应消息: result?.message || result?.msg,
-				是否有错误: !!result?.error
-			})
-			
-			// 检查是否是"已绑定"的错误
+
 			const errorMsg = result?.message || result?.msg || result?.errorMsg || result?.detail || ''
-			const isAlreadyBound = errorMsg.includes('已有推荐人') || 
-			                      errorMsg.includes('不能重复绑定') || 
-			                      errorMsg.includes('已绑定') ||
-			                      errorMsg.includes('重复绑定')
-			
-			if (isAlreadyBound) {
-				console.log('ℹ️ [首页推荐人绑定] 用户已绑定过推荐人，清除推荐码，不再重试')
+			const statusCode = Number(result?.statusCode || result?.code || 0)
+
+			// 400 / 404 属预期业务态：静默处理，清推荐码，不提示、不重试
+			if (statusCode === 400 || statusCode === 404) {
+				console.log(`ℹ️ [首页推荐人绑定] ${statusCode} 属预期业务态，静默处理`)
 				uni.removeStorageSync('pendingReferralCode')
 				const pending = getPendingReferrer()
 				if (pending) {
 					uni.removeStorageSync('pendingReferrer')
 				}
 				console.log('✅ [首页推荐人绑定] 推荐码已清除，停止绑定流程')
-				
-				// 提示已绑定
-				uni.showToast({
-					title: '已绑定',
-					icon: 'none',
-					duration: 2000
-				})
-				
-				return // 直接返回，不再重试
-			} else {
-				// 绑定失败，显示失败信息
-				const failMsg = errorMsg || result?.message || result?.msg || '绑定失败'
-				console.error('❌ [首页推荐人绑定] 绑定失败，失败信息:', failMsg)
-				uni.showToast({
-					title: failMsg,
-					icon: 'none',
-					duration: 3000
-				})
+				return
 			}
-		}
-	} catch (error) {
-		console.error('❌ [首页推荐人绑定] ========== 绑定异常 ==========')
-		console.error('❌ [首页推荐人绑定] 异常类型:', error.name)
-		console.error('❌ [首页推荐人绑定] 异常消息:', error.message)
-		console.error('❌ [首页推荐人绑定] 异常堆栈:', error.stack)
-		console.error('❌ [首页推荐人绑定] 完整错误对象:', error)
-		
-		// 检查错误信息中是否包含"已绑定"相关提示
-		const errorMsg = error.message || error.detail || error.errorMsg || ''
-		const errorData = error.data || error.response || {}
-		const errorDataMsg = errorData.message || errorData.msg || errorData.errorMsg || errorData.detail || ''
-		const fullErrorMsg = (errorMsg + ' ' + errorDataMsg).toLowerCase()
-		
-		const isAlreadyBound = fullErrorMsg.includes('已有推荐人') || 
-		                      fullErrorMsg.includes('不能重复绑定') || 
-		                      fullErrorMsg.includes('已绑定') ||
-		                      fullErrorMsg.includes('重复绑定') ||
-		                      error.message?.includes('已有推荐人') ||
-		                      error.message?.includes('不能重复绑定') ||
-		                      error.message?.includes('已绑定')
-		
-		if (isAlreadyBound) {
-			console.log('ℹ️ [首页推荐人绑定] 检测到"已绑定"错误，清除推荐码，不再重试')
-			console.log('ℹ️ [首页推荐人绑定] 错误信息:', errorMsg || errorDataMsg)
-			// 已绑定过，清除推荐码，不再重试
-			uni.removeStorageSync('pendingReferralCode')
-			const pending = getPendingReferrer()
-			if (pending) {
-				uni.removeStorageSync('pendingReferrer')
-			}
-			console.log('✅ [首页推荐人绑定] 推荐码已清除，停止绑定流程')
-			
-			// 提示已绑定
-			uni.showToast({
-				title: '已绑定',
-				icon: 'none',
-				duration: 2000
-			})
-			
-			return // 直接返回，不再重试
-		} else {
-			// 绑定失败，显示失败信息
-			const failMsg = errorMsg || errorDataMsg || error.message || '绑定失败'
+
+			// 其他失败：提示
+			const failMsg = errorMsg || result?.message || result?.msg || '绑定失败'
 			console.error('❌ [首页推荐人绑定] 绑定失败，失败信息:', failMsg)
 			uni.showToast({
 				title: failMsg,
 				icon: 'none',
 				duration: 3000
 			})
-			
-			// 如果是网络错误或其他可重试的错误，且未达到最大重试次数，等待后重试
-			if (retryCount < maxRetries) {
-				const waitTime = (retryCount + 1) * 1000
-				console.log(`⏳ [首页推荐人绑定] 绑定失败，等待 ${waitTime}ms 后重试 (${retryCount + 1}/${maxRetries})`)
-				setTimeout(() => {
-					tryBindReferrerOnHome(retryCount + 1, maxRetries)
-				}, waitTime)
-			} else {
-				console.error('❌ [首页推荐人绑定] 已达到最大重试次数，结束绑定流程')
+		}
+	} catch (error) {
+		console.error('❌ [首页推荐人绑定] ========== 绑定异常 ==========')
+		console.error('❌ [首页推荐人绑定] 异常类型:', error.name)
+		console.error('❌ [首页推荐人绑定] 异常消息:', error.message)
+		console.error('❌ [首页推荐人绑定] 完整错误对象:', error)
+
+		const errorMsg = error.message || error.detail || error.errorMsg || ''
+		const errorData = error.data || error.response || {}
+		const errorDataMsg = errorData.message || errorData.msg || errorData.errorMsg || errorData.detail || ''
+		const statusCode = Number(error.statusCode || error.code || 0)
+
+		// 按 HTTP 状态码判断，不再靠文案关键词猜测（后端改文案不会漏判）
+		// 400 = 已有推荐人 / 不能绑定下级；404 = 被推荐人或推荐人不存在
+		// 两者都是预期业务态：静默处理，清推荐码，不提示、不重试
+		if (statusCode === 400 || statusCode === 404) {
+			console.log(`ℹ️ [首页推荐人绑定] ${statusCode} 属预期业务态，静默处理，不提示不重试`)
+			console.log('ℹ️ [首页推荐人绑定] 错误信息:', errorMsg || errorDataMsg)
+			uni.removeStorageSync('pendingReferralCode')
+			const pending = getPendingReferrer()
+			if (pending) {
+				uni.removeStorageSync('pendingReferrer')
 			}
+			console.log('✅ [首页推荐人绑定] 推荐码已清除，停止绑定流程')
+			return
+		}
+
+		// 其他失败（网络异常、5xx 等）：提示并按次数重试
+		const failMsg = errorMsg || errorDataMsg || error.message || '绑定失败'
+		console.error('❌ [首页推荐人绑定] 绑定失败，失败信息:', failMsg)
+		uni.showToast({
+			title: failMsg,
+			icon: 'none',
+			duration: 3000
+		})
+
+		if (retryCount < maxRetries) {
+			const waitTime = (retryCount + 1) * 1000
+			console.log(`⏳ [首页推荐人绑定] 绑定失败，等待 ${waitTime}ms 后重试 (${retryCount + 1}/${maxRetries})`)
+			setTimeout(() => {
+				tryBindReferrerOnHome(retryCount + 1, maxRetries)
+			}, waitTime)
+		} else {
+			console.error('❌ [首页推荐人绑定] 已达到最大重试次数，结束绑定流程')
 		}
 	}
 }

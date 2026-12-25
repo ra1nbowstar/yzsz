@@ -28,6 +28,7 @@
       </view>
     </view>
     <view class="tip-text">不选状态则导出该时间范围内所有状态的订单</view>
+    <view class="tip-text">时间范围最多 {{ MAX_RANGE_DAYS }} 天；单次最多导出 {{ EXPORT_LIMIT }} 条，超出时只包含最新的 {{ EXPORT_LIMIT }} 条</view>
     <button class="export-btn" @tap="doExport" :loading="exporting">导出订单</button>
   </view>
 </template>
@@ -48,9 +49,21 @@ const statusOptions = [
   { value: 'pending_ship', label: '待发货' },
   { value: 'pending_recv', label: '待收货' },
   { value: 'pending_pay', label: '待付款' },
-  { value: 'cancelled', label: '已取消' }
+  { value: 'cancelled', label: '已取消' },
+  { value: 'refunding', label: '退款中' },
+  { value: 'refunded', label: '已退款' }
 ]
 const exporting = ref(false)
+
+// 后端 POST /order/export/by-time 约束：时间跨度 > 31 天返回 422
+const MAX_RANGE_DAYS = 31
+// 后端 SQL 固定 LIMIT 500，超出会静默截断，前端只能提示无法感知
+const EXPORT_LIMIT = 500
+// 导出文件写在 USER_DATA_PATH，保留最近 24 小时，避免长期堆积占满小程序本地存储
+const EXPORT_FILE_PREFIX = 'orders_export_'
+const EXPORT_FILE_KEEP_MS = 24 * 60 * 60 * 1000
+// 清理历史文件的最长等待，兜底防止 fs 回调异常导致导出永久挂起
+const CLEANUP_TIMEOUT_MS = 3000
 
 const formatDate = (d) => {
   const y = d.getFullYear()
@@ -59,8 +72,64 @@ const formatDate = (d) => {
   return `${y}-${m}-${day}`
 }
 
-const formatDateTimeForApi = (dateStr, timeStr) => {
-  return `${dateStr} ${timeStr}:00`
+// 结束时间补 :59，避免 picker 只能到分钟导致漏掉最后一分钟内的订单
+const formatDateTimeForApi = (dateStr, timeStr, isEnd = false) => {
+  return `${dateStr} ${timeStr}:${isEnd ? '59' : '00'}`
+}
+
+const parseDateTime = (dateStr, timeStr, seconds) => {
+  const [y, m, d] = String(dateStr).split('-').map(Number)
+  const [hh, mm] = String(timeStr).split(':').map(Number)
+  return new Date(y, (m || 1) - 1, d || 1, hh || 0, mm || 0, seconds)
+}
+
+// 清理超过保留期的历史导出文件；任何失败都静默，不阻塞本次导出
+const cleanupOldExports = (fs, dirPath) => {
+  return new Promise((resolve) => {
+    let settled = false
+    let timer = null
+    const finish = () => {
+      if (settled) return
+      settled = true
+      if (timer) { clearTimeout(timer); timer = null }
+      resolve()
+    }
+    // 兜底：微信 fs 回调理论上必触发，但异常时不能让导出流程永久挂起（按钮会一直 loading 且防重点会锁死页面）
+    timer = setTimeout(finish, CLEANUP_TIMEOUT_MS)
+    try {
+      fs.readdir({
+        dirPath,
+        success: (res) => {
+          const files = ((res && res.files) || []).filter(
+            (name) => typeof name === 'string' && name.startsWith(EXPORT_FILE_PREFIX) && name.endsWith('.xlsx')
+          )
+          if (!files.length) { finish(); return }
+          let pending = files.length
+          const tick = () => { pending -= 1; if (pending <= 0) finish() }
+          const now = Date.now()
+          files.forEach((name) => {
+            const filePath = `${dirPath}/${name}`
+            fs.stat({
+              path: filePath,
+              success: (stat) => {
+                let mtime = stat && (stat.lastModifiedTime || stat.mtime || 0)
+                if (mtime && mtime < 1e12) mtime *= 1000 // 微信返回秒级时间戳
+                if (mtime && now - mtime > EXPORT_FILE_KEEP_MS) {
+                  fs.unlink({ filePath, success: tick, fail: tick })
+                } else {
+                  tick()
+                }
+              },
+              fail: tick
+            })
+          })
+        },
+        fail: finish
+      })
+    } catch (e) {
+      finish()
+    }
+  })
 }
 
 const initDates = () => {
@@ -76,12 +145,25 @@ const onEndTimeChange = (e) => { endTime.value = e.detail.value }
 const onStatusChange = (e) => { statusIndex.value = Number(e.detail.value) }
 
 const doExport = async () => {
-  const start_time = formatDateTimeForApi(startDate.value, startTime.value)
-  const end_time = formatDateTimeForApi(endDate.value, endTime.value)
+  // 防重复点击：按钮 loading 只改样式，连点仍会重复发请求并重复写文件
+  if (exporting.value) return
+
+  const start_time = formatDateTimeForApi(startDate.value, startTime.value, false)
+  const end_time = formatDateTimeForApi(endDate.value, endTime.value, true)
   if (start_time > end_time) {
     uni.showToast({ title: '开始时间不能晚于结束时间', icon: 'none' })
     return
   }
+
+  // 与后端 422 口径对齐：跨度超过 31 天直接拦在前端，避免白跑一次请求
+  const startAt = parseDateTime(startDate.value, startTime.value, 0)
+  const endAt = parseDateTime(endDate.value, endTime.value, 59)
+  const rangeDays = Math.floor((endAt.getTime() - startAt.getTime()) / (24 * 60 * 60 * 1000))
+  if (rangeDays > MAX_RANGE_DAYS) {
+    uni.showToast({ title: `时间范围不能超过${MAX_RANGE_DAYS}天`, icon: 'none' })
+    return
+  }
+
   const status = statusOptions[statusIndex.value].value || undefined
   exporting.value = true
   try {
@@ -96,7 +178,9 @@ const doExport = async () => {
       uni.showToast({ title: '当前环境暂不支持打开文件', icon: 'none' })
       return
     }
-    const filePath = `${userDataPath}/orders_export_${Date.now()}.xlsx`
+    // 先清掉过期历史文件，再写本次文件
+    await cleanupOldExports(fs, userDataPath)
+    const filePath = `${userDataPath}/${EXPORT_FILE_PREFIX}${Date.now()}.xlsx`
     await new Promise((resolve, reject) => {
       fs.writeFile({ filePath, data: exportRes.data, success: resolve, fail: reject })
     })

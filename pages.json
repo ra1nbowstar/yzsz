@@ -518,9 +518,9 @@
 					}
 				},
 				{
-					"path": "pages/wine/queue",
+					"path": "pages/wine/my-jars",
 					"style": {
-						"navigationBarTitleText": "藏酒排队"
+						"navigationBarTitleText": "我的酒坛"
 					}
 				},
 				{

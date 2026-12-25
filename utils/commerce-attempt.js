@@ -19,6 +19,10 @@ export const getCommerceAttempt = (operation) => {
   const stored = uni.getStorageSync(attemptStorageKey(operation))
   return stored ? clone(stored) : null
 }
+// 仅在用户明确确认「放弃上一次未确认请求」后调用，用于解除改输入后被 ATTEMPT_UNRESOLVED 永久卡住的状态。
+export const discardCommerceAttempt = (operation) => {
+  uni.removeStorageSync(attemptStorageKey(operation))
+}
 export const postCommerceAttempt = async (request, operation, url, body, explicitKey, confirmsSuccess) => {
   const storageKey = attemptStorageKey(operation)
   let record = getCommerceAttempt(operation)

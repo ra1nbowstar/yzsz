@@ -131,11 +131,11 @@
 					<text class="menu-arrow">›</text>
 				</view>
 			</view>
-			<!-- 藏酒排队入口：仅登录后可见 -->
-			<view v-if="isLoggedIn" class="menu-item" @tap="goToPage('/subPackages/page2/pages/wine/queue')">
+			<!-- 我的酒坛入口：仅登录后可见 -->
+			<view v-if="isLoggedIn" class="menu-item" @tap="goToPage('/subPackages/page2/pages/wine/my-jars')">
 				<view class="menu-left">
 					<text class="iconfont icon-shanghuliushui menu-icon"></text>
-					<text class="menu-text">藏酒排队</text>
+					<text class="menu-text">我的酒坛</text>
 				</view>
 				<view class="menu-right">
 					<text class="menu-arrow">›</text>

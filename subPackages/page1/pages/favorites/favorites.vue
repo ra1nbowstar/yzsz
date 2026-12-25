@@ -90,7 +90,7 @@
               <view class="action-btn favorite-btn" @tap.stop="removeFromFavorites(item.id)">
                 <text class="action-icon iconfont icon-shoucang favorited"></text>
               </view>
-              <view class="action-btn cart-btn" @tap.stop="addToCart(item)">
+              <view v-if="!isItemOnlinePurchaseDisabled(item)" class="action-btn cart-btn" @tap.stop="addToCart(item)">
                 <text class="action-icon iconfont icon-gouwuche"></text>
               </view>
             </view>
@@ -388,9 +388,22 @@ const batchDelete = async () => {
 }
 
 /**
+ * 是否禁止线上加购/直接下单（酒类或后端 online_order_disabled=1）
+ */
+const isItemOnlinePurchaseDisabled = (item) => {
+  const p = item || {}
+  const on = (v) => v === true || v === 1 || v === '1'
+  return on(p.online_order_disabled) || on(p.is_wine_product) || p.category === '白酒'
+}
+
+/**
  * 加入购物车
  */
 const addToCart = async (item) => {
+  if (isItemOnlinePurchaseDisabled(item)) {
+    uni.showToast({ title: '该商品不支持线上加购或直接下单', icon: 'none', duration: 2500 })
+    return
+  }
   try {
     // 获取用户信息
     const userInfo = uni.getStorageSync('userInfo') || {}

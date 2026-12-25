@@ -157,8 +157,10 @@ class Request {
 
             // 联创自动晋升：后端对「不可晋升」常直接返回 400，detail 可能为数组，不在此打 error / 不弹 toast
             const isUniLevelPromoteError = options.url && options.url.includes('/unilevel/promote')
+            // 调用方显式要求静默（如推荐人绑定：400 属预期业务态，由调用方自行处理）
+            const isSilent = options.silent === true
 
-            if (!isUniLevelPromoteError) {
+            if (!isUniLevelPromoteError && !isSilent) {
               console.error('[400错误] 请求参数或业务错误:', {
                 statusCode: res.statusCode,
                 errorMsg: errorMsg,

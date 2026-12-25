@@ -548,10 +548,11 @@ export const getUserList = (params) => {
  * @param {String} data.referrer_code 推荐码（可选）
  * @param {String} data.referrer_mobile 推荐人手机号（可选）
  * @param {String|Number} data.referrer_id 推荐人ID（可选）
+ * @param {Object} [options] 透传给 request.post 的选项，如 { silent: true } 静默 400
  * @returns {Promise}
  */
-export const bindReferrer = (data) => {
-  return request.post('/user/bind-referrer', data)
+export const bindReferrer = (data, options = {}) => {
+  return request.post('/user/bind-referrer', data, options)
 }
 
 /**

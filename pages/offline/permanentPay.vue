@@ -33,11 +33,14 @@
           </view>
         </view>
 
-        <view class="contract-agree" @tap="agreedContract = !agreedContract">
-          <view class="agree-check" :class="{ checked: agreedContract }">
-            <text v-if="agreedContract" class="check-mark">✓</text>
+        <view class="contract-agree">
+          <view class="agree-left" @tap="agreedContract = !agreedContract">
+            <view class="agree-check" :class="{ checked: agreedContract }">
+              <text v-if="agreedContract" class="check-mark">✓</text>
+            </view>
+            <text class="agree-text">我已阅读并同意</text>
           </view>
-          <text class="agree-text">我已阅读并同意《禹泽坛装白酒电子购销合同》</text>
+          <text class="agree-link" @tap.stop="showContractDoc = true">《禹泽坛装白酒电子购销合同》</text>
         </view>
 
         <button
@@ -80,6 +83,19 @@
         </button>
       </view>
     </view>
+
+    <!-- 合同正文预览（只读） -->
+    <WineContractDialog
+      :visible="showContractDoc"
+      :contract-no="jarInfo?.contract_no || ''"
+      :price-fen="Number(jarInfo?.wine_price_fen || 300000)"
+      :seller-name="jarInfo?.owner_name || ''"
+      :seller-id="jarInfo?.owner_id || ''"
+      :buyer-name="buyerInfo.name"
+      :buyer-id="buyerInfo.id"
+      preview
+      @cancel="showContractDoc = false"
+    />
   </view>
 </template>
 
@@ -88,6 +104,8 @@ import { ref, computed } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import { createOfflinePaymentOrder } from '../../utils/payment.js'
 import { getWineJarDetail, signWineContract } from '@/api/wine.js'
+import { getOfflineOrderList, getOfflineOrderDetail } from '@/api/order.js'
+import WineContractDialog from '@/components/WineContractDialog.vue'
 const merchantId = ref(null)
 const amount = ref('')
 const productName = ref('')
@@ -97,6 +115,16 @@ const isWineMode = ref(false)
 const jarInfo = ref(null)
 const agreedContract = ref(false)
 const signing = ref(false)
+const showContractDoc = ref(false)   // 合同正文预览弹层
+// 合同乙方（当前登录用户）信息
+const buyerInfo = computed(() => {
+  const u = uni.getStorageSync('userInfo') || {}
+  return {
+    name: u.nickname || u.nickName || u.name || '',
+    id: u.user_id ?? u.id ?? u.userId ?? ''
+  }
+})
+const resuming = ref(false)   // 防止「继续支付」流程被重复触发
 const postLoginRedirectKey = 'postLoginRedirect'
 
 const isAmountValid = computed(() => {
@@ -248,6 +276,74 @@ onLoad((options) => {
   }
 })
 
+/** 判断「不可售」原因是否属于「被待支付订单锁定」 */
+const isLockedReason = (reason) => /锁定/.test(String(reason || ''))
+
+/** 拉最近 status=1 的待支付单（列表不带 contract_no，需要查详情比对） */
+async function findPendingOrderForContract(contractNo, maxProbe = 3) {
+  const me = uni.getStorageSync('userInfo') || {}
+  const uid = String(me.user_id ?? me.id ?? me.userId ?? '')
+  if (!uid) return null
+
+  const res = await getOfflineOrderList({ user_id: Number(uid), page: 1, size: 10 })
+  const d = res?.data || res || {}
+  const list = d.list || d.items || []
+  const pendings = list.filter(o => Number(o.status) === 1).slice(0, maxProbe)
+  if (!pendings.length) return null
+
+  for (const o of pendings) {
+    try {
+      const dr = await getOfflineOrderDetail(o.order_no, Number(uid))
+      const detail = dr?.data || dr || {}
+      if (detail.contract_no === contractNo && Number(detail.status) === 1) {
+        return { order_no: o.order_no, amount_yuan: o.amount }
+      }
+    } catch (e) {
+      // 单条详情失败不影响其他候选
+    }
+  }
+  return null
+}
+
+/** 有本人待支付单时，引导继续支付；返回 true 表示已接管流程 */
+async function tryResumePendingOrder(contractNo) {
+  if (resuming.value) return true
+  resuming.value = true
+  uni.showLoading({ title: '检查待支付订单...' })
+  let hit = null
+  try {
+    hit = await findPendingOrderForContract(contractNo)
+  } catch (e) {
+    hit = null
+  } finally {
+    uni.hideLoading()
+  }
+
+  if (!hit) {
+    resuming.value = false
+    return false
+  }
+
+  uni.showModal({
+    title: '有一笔待支付订单',
+    content: `合同 ${contractNo} 的订单 ${hit.order_no} 尚未支付，是否继续支付？`,
+    confirmText: '继续支付',
+    cancelText: '放弃',
+    success: (r) => {
+      if (r.confirm) {
+        uni.redirectTo({
+          url: `/pages/offline/pay?orderNo=${encodeURIComponent(hit.order_no)}`
+        })
+      } else {
+        resuming.value = false
+        uni.navigateBack()
+      }
+    },
+    fail: () => { resuming.value = false }
+  })
+  return true
+}
+
 async function loadWineJarByContract(contractNo) {
   uni.showLoading({ title: '加载中...' })
   try {
@@ -272,9 +368,23 @@ async function loadWineJarByContract(contractNo) {
   uni.hideLoading()
 
   if (!jarInfo.value.can_buy) {
+    const reason = jarInfo.value.buy_blocked_reason || ''
+    // 被待支付订单锁定：优先引导继续支付，而不是直接判定不可售
+    if (isLockedReason(reason)) {
+      const resumed = await tryResumePendingOrder(jarInfo.value.contract_no)
+      if (resumed) return
+      // 找不到本人待支付单（可能是别人的单），给出可读的降级提示
+      uni.showModal({
+        title: '该酒暂时不可购买',
+        content: '该酒坛正被一笔待支付订单占用，通常 5 分钟内会自动释放，请稍后再试',
+        showCancel: false,
+        success: () => uni.navigateBack()
+      })
+      return
+    }
     uni.showModal({
       title: '该酒暂不可售',
-      content: jarInfo.value.buy_blocked_reason || '持有人尚未开通收款权限',
+      content: reason || '持有人尚未开通收款权限',
       showCancel: false,
       success: () => uni.navigateBack()
     })
@@ -318,6 +428,12 @@ async function handleWinePay() {
     })
   } catch (e) {
     uni.hideLoading()
+    // 建单/签名时撞上「已被锁定」：可能是自己上一笔待支付单，尝试继续支付
+    if (isLockedReason(e?.message || e?.detail || '')) {
+      signing.value = false
+      const resumed = await tryResumePendingOrder(jarInfo.value.contract_no)
+      if (resumed) return
+    }
     uni.showModal({
       title: '操作失败',
       content: e?.message || '请稍后重试',
@@ -478,11 +594,17 @@ async function goPay() {
 .contract-agree {
   display: flex;
   align-items: center;
-  gap: 16rpx;
+  flex-wrap: wrap;
+  gap: 8rpx;
   margin: 0 0 24rpx;
   padding: 24rpx;
   background: #fff;
   border-radius: 12rpx;
+}
+.agree-left {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
 }
 .agree-check {
   width: 36rpx;
@@ -505,6 +627,12 @@ async function goPay() {
 .agree-text {
   font-size: 24rpx;
   color: #666;
+  line-height: 1.5;
+}
+.agree-link {
+  font-size: 24rpx;
+  color: #d4a24c;
+  text-decoration: underline;
   line-height: 1.5;
 }
 </style>

@@ -163,6 +163,7 @@
                 placeholder="合同编码（4-64 位）"
                 @blur="validateJarItem(idx)"
               />
+              <text class="jar-refresh" @tap="regenerateJarCode(idx)">换一个</text>
               <view class="jar-qr" @tap="uploadJarQrcode(idx)">
                 <text v-if="!item.pay_qrcode" class="jar-qr-add">+码</text>
                 <image v-else :src="item.pay_qrcode" class="jar-qr-img" mode="aspectFit" />
@@ -173,7 +174,7 @@
 
           <view class="jar-add-btn" @tap="addJarItem">+ 添加一坛</view>
 
-          <text class="form-hint">每坛对应唯一的纸质合同编码，逐坛填写</text>
+          <text class="form-hint">已自动生成建议编码，请与纸质合同核对后修改；同编码不可重复使用</text>
         </view>
 
         <view class="form-item">
@@ -494,6 +495,38 @@ const hasSpecs = computed(() => {
 })
 
 // 白酒多坛：逐坛填写、校验、上传收款码
+/**
+ * 生成建议合同编码：HT{YYYYMMDD}-{HHmm}
+ * 同分钟内连续添加时按分钟顺延（1432 → 1433），避免同商品内自撞
+ */
+const genNextContractNo = () => {
+  const d = new Date()
+  const ymd = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`
+  const prefix = `HT${ymd}-`
+  let hh = d.getHours()
+  let mm = d.getMinutes()
+  const build = (h, m) => prefix + String(h).padStart(2, '0') + String(m).padStart(2, '0')
+  const used = new Set(
+    (productForm.value.jarItems || [])
+      .map(it => String(it.contract_no || '').trim())
+      .filter(Boolean)
+  )
+  let candidate = build(hh, mm)
+  let guard = 0
+  while (used.has(candidate) && guard < 1440) {
+    mm += 1
+    if (mm >= 60) { mm = 0; hh = (hh + 1) % 24 }
+    candidate = build(hh, mm)
+    guard += 1
+  }
+  return candidate
+}
+
+/** 重新生成某一个的编码 */
+const regenerateJarCode = (idx) => {
+  productForm.value.jarItems[idx].contract_no = genNextContractNo()
+}
+
 /** 添加一坛 */
 const addJarItem = () => {
   if (productForm.value.jarItems.length >= 200) {
@@ -501,7 +534,7 @@ const addJarItem = () => {
     return
   }
   productForm.value.jarItems.push({
-    contract_no: '',
+    contract_no: genNextContractNo(),
     pay_qrcode: '',
     payee_user_id: null
   })
@@ -2840,6 +2873,13 @@ onMounted(() => {
 .jar-input {
   flex: 1;
   font-size: 26rpx;
+}
+
+.jar-refresh {
+  font-size: 20rpx;
+  color: #d4a24c;
+  padding: 0 8rpx;
+  white-space: nowrap;
 }
 
 .jar-qr {

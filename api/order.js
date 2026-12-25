@@ -143,11 +143,12 @@ export const getPermanentCollectionQrcode = (merchant_id) => {
  * @param {Number} total_fee 支付金额（单位：分）
  * @param {Number|String|null} points_to_use 使用积分（1 积分 = 1 元）
  * @param {Number|String|null} goda_coupons_to_use 使用咯哒券张数（1 张 = 1 元）
- * @param {String} pay_method 支付方式：wechat（默认）/ balance
+ * @param {String} pay_method 支付方式：wechat（默认）/ balance / mixed（余额+微信）
  * @param {Number|String|null} contract_sign_id 白酒合同签名 ID
+ * @param {Number|null} balance_used_fen 混合支付本单使用余额（分），pay_method=mixed 时必传
  * @returns {Promise}
  */
-export const offlinePayUnified = (order_no, coupon_id = null, openid = '', user_id = null, total_fee = null, points_to_use = null, goda_coupons_to_use = null, pay_method = 'wechat', contract_sign_id = null) => {
+export const offlinePayUnified = (order_no, coupon_id = null, openid = '', user_id = null, total_fee = null, points_to_use = null, goda_coupons_to_use = null, pay_method = 'wechat', contract_sign_id = null, balance_used_fen = null) => {
   if (!order_no || !String(order_no).trim()) {
     return Promise.reject(new Error('订单号不能为空'))
   }
@@ -175,6 +176,10 @@ export const offlinePayUnified = (order_no, coupon_id = null, openid = '', user_
   }
   if (pay_method && pay_method !== 'wechat') {
     body.pay_method = String(pay_method)
+  }
+  // 三重混合支付：本单使用商家余额（分），仅 mixed 时传
+  if (balance_used_fen != null && balance_used_fen !== '' && Math.round(Number(balance_used_fen)) > 0) {
+    body.balance_used_fen = Math.round(Number(balance_used_fen))
   }
   return request.post(`/api/offline/zhifu/tongyi?${query}`, body)
 }
