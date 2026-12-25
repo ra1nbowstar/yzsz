@@ -908,6 +908,26 @@ function buildBaseSubjectInfo() {
   }
 }
 
+// 超级管理员/联系人：企业未填经办人时默认法定代表人本人（LEGAL），避免把企业名当联系人姓名
+function buildContactInfo() {
+  const isEnt = isEnterprise.value
+  const agentName = _trimText(form.agent_name)
+  const usingAgent = isEnt && !!agentName
+  const contactName = isEnt
+    ? (usingAgent ? agentName : _trimText(form.legal_name))
+    : _trimText(form.name)
+  const contactIdNumber = isEnt
+    ? (usingAgent ? _trimText(form.agent_id) : _trimText(form.legal_id))
+    : _trimText(form.id)
+  return {
+    contact_type: usingAgent ? 'SUPER' : 'LEGAL',
+    contact_name: contactName,
+    contact_id_number: contactIdNumber,
+    mobile_phone: _trimText(form.mobile_phone),
+    contact_email: _trimText(form.contact_email)
+  }
+}
+
 async function submitCert() {
   // 切换到进件流程：将表单映射到草稿并提交为进件
   rejectReason.value = ''
@@ -1007,10 +1027,16 @@ async function submitCert() {
     const subject_info = buildBaseSubjectInfo()
     const bank_account_info = buildBankAccountInfo()
 
-    // 超级管理员姓名必填，提前校验
-    const contactName = (isEnterprise.value ? (form.agent_name || form.company_name || '') : (form.name || '')).trim()
+    // 超级管理员姓名必填，提前校验（企业默认法定代表人本人，填了经办人则用经办人）
+    const contactInfoForSubmit = buildContactInfo()
+    const contactName = contactInfoForSubmit.contact_name
     if (!contactName) {
-      uni.showToast({ title: '请填写超级管理员姓名(个人填姓名/企业填经办人)', icon: 'none' })
+      uni.showToast({ title: isEnterprise.value ? '请填写法定代表人姓名（或经办人姓名）' : '请填写本人姓名', icon: 'none' })
+      submitting.value = false
+      return
+    }
+    if (!contactInfoForSubmit.contact_id_number) {
+      uni.showToast({ title: isEnterprise.value ? '请填写法定代表人身份证号（或经办人证件号）' : '请填写身份证号', icon: 'none' })
       submitting.value = false
       return
     }
@@ -1030,9 +1056,13 @@ async function submitCert() {
       submitting.value = false
       return
     }
-    const _contact = isEnterprise.value
-      ? { contact_name: contactName, contact_id_number: (form.agent_id || '').trim(), mobile_phone: (form.mobile_phone || '').trim(), contact_email: (form.contact_email || '').trim() }
-      : { contact_name: contactName, contact_id_number: (form.id || '').trim(), mobile_phone: (form.mobile_phone || '').trim(), contact_email: (form.contact_email || '').trim() }
+    const _contact = {
+      contact_type: contactInfoForSubmit.contact_type,
+      contact_name: contactInfoForSubmit.contact_name,
+      contact_id_number: contactInfoForSubmit.contact_id_number,
+      mobile_phone: contactInfoForSubmit.mobile_phone,
+      contact_email: contactInfoForSubmit.contact_email
+    }
     if (!currentApplyment.value) {
       currentApplyment.value = await createDraft({ subject_type: isEnterprise.value ? 'SUBJECT_TYPE_ENTERPRISE' : 'SUBJECT_TYPE_INDIVIDUAL', subject_info, contact_info: _contact, bank_account_info, onboarding_role: onboardingRole.value || undefined })
     } else if (Number(currentApplyment.value.is_draft) === 1) {
@@ -1142,9 +1172,7 @@ async function submitCert() {
     }
 
     // submit（后端需完整结构，contact_name、identity_info 必填）
-    const contact_info = isEnterprise.value
-      ? { contact_name: contactName, contact_id_number: (form.agent_id || '').trim(), mobile_phone: (form.mobile_phone || '').trim(), contact_email: (form.contact_email || '').trim() }
-      : { contact_name: contactName, contact_id_number: (form.id || '').trim(), mobile_phone: (form.mobile_phone || '').trim(), contact_email: (form.contact_email || '').trim() }
+    const contact_info = _contact
     const business_info = (form.merchant_shortname || '').trim()
       ? { merchant_shortname: (form.merchant_shortname || '').trim() }
       : null
@@ -1217,17 +1245,7 @@ async function saveDraft() {
     }
     const bank_account_info = buildBankAccountInfo()
 
-    const contact_info = isEnterprise.value ? {
-      contact_name: (form.agent_name || form.company_name || '').trim(),
-      contact_id_number: form.agent_id || '',
-      mobile_phone: form.mobile_phone || '',
-      contact_email: form.contact_email || ''
-    } : {
-      contact_name: (form.name || '').trim(),
-      contact_id_number: form.id || '',
-      mobile_phone: form.mobile_phone || '',
-      contact_email: form.contact_email || ''
-    }
+    const contact_info = buildContactInfo()
 
     const payload = {
       subject_type: isEnterprise.value ? 'SUBJECT_TYPE_ENTERPRISE' : 'SUBJECT_TYPE_INDIVIDUAL',
